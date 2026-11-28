@@ -410,8 +410,8 @@ const GUARD_FEATURES = [
   {
     id: "bot-check",
     label: "BOT承認",
-    description: "新しく参加するBOTを隔離し、管理者の同意後に利用できるようにします。",
-    help: "参加したBOTをGuardが専用ロールで隔離します。設定人数の管理者がDMのボタンで同意すると解除します。",
+    description: "新しいBOTを隔離し、強い権限で退出させたBOTには承認後に再導入リンクを送ります。",
+    help: "参加したBOTをGuardが専用ロールで隔離します。強い権限で一時退出させたBOTは、設定人数の同意後に管理者DMのリンクから再導入できます。",
     icon: "bot",
   },
   {
@@ -8496,7 +8496,7 @@ function renderGuardBotCheck() {
           <small>サーバー所有者またはAdministrator権限を持つ人が同意できます。</small>
         </label>
       </form>
-      <p class="guard-inline-hint">有効化にはGuardの「ロール管理」「チャンネル管理」「メンバーをキック」権限が必要です。Administratorやロール管理など強いサーバー権限を持つBOTは隔離できないため、承認後に再招待できるよう一時退出させます。設定変更にはサーバー所有者またはAdministrator権限が必要です。</p>
+      <p class="guard-inline-hint">有効化にはGuardの「ロール管理」「チャンネル管理」「メンバーをキック」権限が必要です。Administratorやロール管理など強いサーバー権限を持つBOTは隔離できないため、同意完了後に管理者全員へ再導入リンクをDMします。設定変更にはサーバー所有者またはAdministrator権限が必要です。</p>
     </section>
   `;
 }
