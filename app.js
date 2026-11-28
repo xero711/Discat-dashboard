@@ -1151,6 +1151,10 @@ window.addEventListener("beforeunload", handleBeforeUnload);
 document.addEventListener("keydown", handleKeydown);
 document.addEventListener("pointerdown", handleDocumentPointerDown, true);
 turnstileCompactMediaQuery.addEventListener("change", handleTurnstileViewportChange);
+window.addEventListener("resize", handleComboBoxViewportChange, { passive: true });
+window.addEventListener("scroll", handleComboBoxViewportChange, { capture: true, passive: true });
+window.visualViewport?.addEventListener("resize", handleComboBoxViewportChange, { passive: true });
+window.visualViewport?.addEventListener("scroll", handleComboBoxViewportChange, { passive: true });
 
 async function boot() {
   const params = new URLSearchParams(window.location.search);
@@ -5731,7 +5735,7 @@ function renderComboBoxShell(select) {
         ${icon("chevronDown")}
       </button>
     </div>
-    <div class="combobox__menu" id="${listId}" role="listbox" data-combobox-menu>
+    <div class="combobox__menu" id="${listId}" popover="manual" role="listbox" data-combobox-menu>
       ${renderComboBoxOptions(select)}
       <div class="combobox__empty" data-combobox-empty hidden>一致する候補がありません</div>
     </div>
@@ -5815,16 +5819,36 @@ function openComboBox(combo) {
   }
   closeAllComboBoxes(combo);
   combo.classList.add("combobox--open");
+  const menu = combo.querySelector("[data-combobox-menu]");
+  if (
+    menu instanceof HTMLElement &&
+    typeof menu.showPopover === "function" &&
+    !menu.matches(":popover-open")
+  ) {
+    menu.showPopover();
+  }
   const input = combo.querySelector("[data-combobox-input]");
   if (input instanceof HTMLInputElement) {
     input.setAttribute("aria-expanded", "true");
   }
   filterComboBoxOptions(combo, "");
+  updateComboBoxMenuPosition(combo);
 }
 
 function closeComboBox(combo) {
   if (!combo.classList.contains("combobox--open")) {
     return;
+  }
+  const menu = combo.querySelector("[data-combobox-menu]");
+  if (menu instanceof HTMLElement) {
+    if (typeof menu.hidePopover === "function" && menu.matches(":popover-open")) {
+      menu.hidePopover();
+    }
+    menu.style.removeProperty("top");
+    menu.style.removeProperty("left");
+    menu.style.removeProperty("width");
+    menu.style.removeProperty("max-height");
+    menu.removeAttribute("data-placement");
   }
   combo.classList.remove("combobox--open");
   const input = combo.querySelector("[data-combobox-input]");
@@ -5842,6 +5866,56 @@ function closeAllComboBoxes(except = null) {
       closeComboBox(combo);
     }
   });
+}
+
+function handleComboBoxViewportChange() {
+  root.querySelectorAll("[data-combobox].combobox--open").forEach(updateComboBoxMenuPosition);
+}
+
+function updateComboBoxMenuPosition(combo) {
+  const control = combo.querySelector("[data-combobox-control]");
+  const menu = combo.querySelector("[data-combobox-menu]");
+  if (
+    !(control instanceof HTMLElement) ||
+    !(menu instanceof HTMLElement) ||
+    !combo.classList.contains("combobox--open")
+  ) {
+    return;
+  }
+
+  const controlRect = control.getBoundingClientRect();
+  const visualViewport = window.visualViewport;
+  const viewportLeft = visualViewport?.offsetLeft ?? 0;
+  const viewportTop = visualViewport?.offsetTop ?? 0;
+  const viewportWidth = visualViewport?.width ?? window.innerWidth;
+  const viewportHeight = visualViewport?.height ?? window.innerHeight;
+  const viewportRight = viewportLeft + viewportWidth;
+  const viewportBottom = viewportTop + viewportHeight;
+  const edge = 8;
+  const gap = 6;
+  const belowSpace = Math.max(0, viewportBottom - edge - controlRect.bottom - gap);
+  const aboveSpace = Math.max(0, controlRect.top - gap - viewportTop - edge);
+  const desiredHeight = Math.min(menu.scrollHeight, 280);
+  const placeAbove = belowSpace < desiredHeight && aboveSpace > belowSpace;
+  const availableHeight = placeAbove ? aboveSpace : belowSpace;
+  const maxHeight = Math.max(40, Math.min(280, availableHeight));
+  const renderedHeight = Math.min(desiredHeight, maxHeight);
+
+  menu.dataset.placement = placeAbove ? "top" : "bottom";
+  menu.style.maxHeight = `${maxHeight}px`;
+  if (!menu.matches(":popover-open")) {
+    return;
+  }
+
+  const menuWidth = Math.min(controlRect.width, Math.max(0, viewportWidth - edge * 2));
+  const left = Math.min(Math.max(controlRect.left, viewportLeft + edge), viewportRight - edge - menuWidth);
+  const idealTop = placeAbove
+    ? controlRect.top - gap - renderedHeight
+    : controlRect.bottom + gap;
+  const top = Math.min(Math.max(idealTop, viewportTop + edge), viewportBottom - edge - renderedHeight);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.style.width = `${menuWidth}px`;
 }
 
 function handleComboBoxClick(target) {
