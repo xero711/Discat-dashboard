@@ -408,6 +408,13 @@ const GUARD_FEATURES = [
     icon: "lock",
   },
   {
+    id: "bot-check",
+    label: "BOT承認",
+    description: "新しく参加するBOTを隔離し、管理者の同意後に利用できるようにします。",
+    help: "参加したBOTをGuardが専用ロールで隔離します。設定人数の管理者がDMのボタンで同意すると解除します。",
+    icon: "bot",
+  },
+  {
     id: "invitation",
     label: "招待リンク",
     description: "新しく作成された招待リンクをすぐに無効化し、成功時にサーバーオーナーへ通知します。",
@@ -907,6 +914,7 @@ const state = {
     tts: false,
     features: false,
     guardVerification: false,
+    guardBotCheck: false,
     guardInvitation: false,
     guardOperatorNotices: false,
     guardModeration: false,
@@ -943,6 +951,7 @@ const state = {
     source: "sample",
     status: normalizeGuardStatus(null),
     verificationSettings: [],
+    botCheckSettings: [],
     invitationSettings: [],
     operatorNoticesSettings: [],
     moderationSettings: [],
@@ -966,6 +975,7 @@ const state = {
     moderationSaving: false,
     loggingSaving: false,
     riskSaving: false,
+    botCheckSaving: false,
     verificationMessage: null,
     invitationMessage: null,
     operatorNoticesMessage: null,
@@ -992,6 +1002,8 @@ const state = {
     loggingError: null,
     riskMessage: null,
     riskError: null,
+    botCheckMessage: null,
+    botCheckError: null,
     adminMessage: null,
     adminError: null,
     adminInviteRunning: null,
@@ -1002,6 +1014,7 @@ const state = {
     savedModerationForm: null,
     savedLoggingForm: null,
     savedRiskForm: null,
+    savedBotCheckForm: null,
     pendingFeatureId: null,
     pendingGuildId: null,
     verificationForm: {
@@ -1044,6 +1057,7 @@ const state = {
       notify_admins_enabled: true,
       notify_threshold: 80,
     },
+    botCheckForm: { guild_id: "", enabled: false, required_approvals: 1 },
   },
   requestIds: {
     account: 0,
@@ -1538,6 +1552,7 @@ async function loadGuardDashboardData() {
   render();
   await ensureGuardDashboardReady({ reason: "initial", silent: true, renderAfter: false });
   hydrateGuardVerificationForm();
+  hydrateGuardBotCheckForm();
   hydrateGuardModerationForm();
   syncGuardAuditGuildId();
   const guildId = selectedAuditGuildId("guard");
@@ -4296,6 +4311,16 @@ function guardInvitationFormFromSettings(guildId) {
   });
 }
 
+function guardBotCheckFormFromSettings(guildId) {
+  const resolvedGuildId = String(guildId ?? "");
+  const settings = state.guard.botCheckSettings.find((item) => item.guild_id === resolvedGuildId);
+  return normalizeGuardBotCheckForm({
+    guild_id: resolvedGuildId,
+    enabled: settings?.enabled ?? false,
+    required_approvals: settings?.required_approvals ?? 1,
+  });
+}
+
 function guardOperatorNoticesFormFromSettings(guildId) {
   const resolvedGuildId = String(guildId ?? "");
   const settings = state.guard.operatorNoticesSettings.find((item) => item.guild_id === resolvedGuildId);
@@ -4356,6 +4381,13 @@ function rememberSavedGuardInvitationForm(form) {
   state.dirtyViews.guardInvitation = false;
 }
 
+function rememberSavedGuardBotCheckForm(form) {
+  const normalized = normalizeGuardBotCheckForm(form);
+  state.guard.botCheckForm = cloneState(normalized);
+  state.guard.savedBotCheckForm = cloneState(normalized);
+  state.dirtyViews.guardBotCheck = false;
+}
+
 function rememberSavedGuardOperatorNoticesForm(form) {
   const normalized = normalizeGuardOperatorNoticesForm(form);
   state.guard.operatorNoticesForm = cloneState(normalized);
@@ -4398,6 +4430,10 @@ function comparableGuardInvitationForm(form) {
   return normalizeGuardInvitationForm(form);
 }
 
+function comparableGuardBotCheckForm(form) {
+  return form ? normalizeGuardBotCheckForm(form) : null;
+}
+
 function comparableGuardOperatorNoticesForm(form) {
   if (!form) {
     return null;
@@ -4421,6 +4457,10 @@ function updateDirtyState(view) {
     state.dirtyViews.guardInvitation =
       JSON.stringify(comparableGuardInvitationForm(state.guard.invitationForm)) !==
       JSON.stringify(comparableGuardInvitationForm(state.guard.savedInvitationForm));
+  } else if (view === "guardBotCheck") {
+    state.dirtyViews.guardBotCheck =
+      JSON.stringify(comparableGuardBotCheckForm(state.guard.botCheckForm)) !==
+      JSON.stringify(comparableGuardBotCheckForm(state.guard.savedBotCheckForm));
   } else if (view === "guardOperatorNotices") {
     state.dirtyViews.guardOperatorNotices =
       JSON.stringify(comparableGuardOperatorNoticesForm(state.guard.operatorNoticesForm)) !==
@@ -4471,6 +4511,9 @@ function activeGuardDirtyView() {
   }
   if (featureId === "invitation") {
     return "guardInvitation";
+  }
+  if (featureId === "bot-check") {
+    return "guardBotCheck";
   }
   if (featureId === "operator-notices") {
     return "guardOperatorNotices";
@@ -5185,6 +5228,7 @@ function resetGuardAuthenticatedState() {
   state.guard.source = "auth-required";
   state.guard.status = normalizeGuardStatus(null);
   state.guard.verificationSettings = [];
+  state.guard.botCheckSettings = [];
   state.guard.moderationSettings = [];
   state.guard.moderationCatalog = normalizeGuardModerationCatalog(null);
   state.guard.loggingSettings = [];
@@ -5202,6 +5246,7 @@ function resetGuardAuthenticatedState() {
   state.guard.moderationSaving = false;
   state.guard.loggingSaving = false;
   state.guard.riskSaving = false;
+  state.guard.botCheckSaving = false;
   state.guard.verificationMessage = null;
   state.guard.invitationMessage = null;
   state.guard.operatorNoticesMessage = null;
@@ -5228,6 +5273,8 @@ function resetGuardAuthenticatedState() {
   state.guard.loggingError = null;
   state.guard.riskMessage = null;
   state.guard.riskError = null;
+  state.guard.botCheckMessage = null;
+  state.guard.botCheckError = null;
   state.guard.adminMessage = null;
   state.guard.adminError = null;
   state.guard.adminInviteRunning = null;
@@ -5238,6 +5285,7 @@ function resetGuardAuthenticatedState() {
   state.guard.savedModerationForm = null;
   state.guard.savedLoggingForm = null;
   state.guard.savedRiskForm = null;
+  state.guard.savedBotCheckForm = null;
   state.guard.pendingFeatureId = null;
   state.guard.pendingGuildId = null;
   state.guard.verificationForm = {
@@ -5264,12 +5312,14 @@ function resetGuardAuthenticatedState() {
     notify_admins_enabled: true,
     notify_threshold: 80,
   };
+  state.guard.botCheckForm = { guild_id: "", enabled: false, required_approvals: 1 };
   state.dirtyViews.guardVerification = false;
   state.dirtyViews.guardInvitation = false;
   state.dirtyViews.guardOperatorNotices = false;
   state.dirtyViews.guardModeration = false;
   state.dirtyViews.guardLogging = false;
   state.dirtyViews.guardRisk = false;
+  state.dirtyViews.guardBotCheck = false;
   resetAuditLogs("guard");
 }
 
@@ -6537,10 +6587,11 @@ async function performGuardDataLoad(options = {}) {
 
   if (state.guard.apiBase) {
     try {
-      const [healthResult, statusResult, settingsResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult, optionsResult] = await Promise.allSettled([
+      const [healthResult, statusResult, settingsResult, botCheckResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult, optionsResult] = await Promise.allSettled([
         guardFetchJson(guardApiUrl("/health")),
         guardFetchJson(guardApiUrl("/status")),
         guardFetchJson(guardApiUrl("/verification/settings")),
+        guardFetchJson(guardApiUrl("/bot-check/settings")),
         guardFetchJson(guardApiUrl("/invitation/settings")),
         guardFetchJson(guardApiUrl("/operator-notices/settings")),
         guardFetchJson(guardApiUrl("/moderation/settings")),
@@ -6555,7 +6606,7 @@ async function performGuardDataLoad(options = {}) {
         throw statusResult.reason;
       }
       if (!hadLoadedApiSettings) {
-        const requiredSettingsFailure = [settingsResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult]
+        const requiredSettingsFailure = [settingsResult, botCheckResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult]
           .find((result) => result.status === "rejected");
         if (requiredSettingsFailure?.status === "rejected") {
           throw requiredSettingsFailure.reason;
@@ -6577,6 +6628,9 @@ async function performGuardDataLoad(options = {}) {
       state.guard.events = [];
       if (settingsResult.status === "fulfilled") {
         state.guard.verificationSettings = normalizeGuardVerificationSettings(settingsResult.value?.settings);
+      }
+      if (botCheckResult.status === "fulfilled") {
+        state.guard.botCheckSettings = normalizeGuardBotCheckSettings(botCheckResult.value?.settings);
       }
       if (invitationResult.status === "fulfilled") {
         state.guard.invitationSettings = normalizeGuardInvitationSettings(invitationResult.value?.settings);
@@ -6612,6 +6666,7 @@ async function performGuardDataLoad(options = {}) {
         state.guard.verificationOptionsError = optionsResult.reason instanceof Error ? optionsResult.reason.message : String(optionsResult.reason);
       }
       hydrateGuardVerificationForm();
+      hydrateGuardBotCheckForm();
       hydrateGuardInvitationForm();
       hydrateGuardOperatorNoticesForm();
       hydrateGuardModerationForm();
@@ -6668,6 +6723,7 @@ async function performGuardDataLoad(options = {}) {
     state.guard.statusFailureCount = Math.max(1, state.guard.statusFailureCount);
   }
   state.guard.verificationSettings = [];
+  state.guard.botCheckSettings = [];
   state.guard.invitationSettings = [];
   state.guard.operatorNoticesSettings = [];
   state.guard.moderationSettings = [];
@@ -7770,6 +7826,14 @@ function normalizeGuardInvitationForm(form) {
   };
 }
 
+function normalizeGuardBotCheckForm(form) {
+  return {
+    guild_id: String(form?.guild_id ?? ""),
+    enabled: form?.enabled === true,
+    required_approvals: clampInteger(Number(form?.required_approvals ?? 1), 1, 100),
+  };
+}
+
 function normalizeGuardOperatorNoticesForm(form) {
   return { guild_id: String(form?.guild_id ?? ""), ...normalizeOperatorNoticeSettings(form) };
 }
@@ -7780,6 +7844,17 @@ function normalizeGuardInvitationSettings(settings) {
   }
   return settings.map((item) => ({
     ...normalizeGuardInvitationForm(item),
+    updated_at: item?.updated_at ?? null,
+    updated_by: item?.updated_by ?? null,
+  })).filter((item) => item.guild_id);
+}
+
+function normalizeGuardBotCheckSettings(settings) {
+  if (!Array.isArray(settings)) {
+    return [];
+  }
+  return settings.map((item) => ({
+    ...normalizeGuardBotCheckForm(item),
     updated_at: item?.updated_at ?? null,
     updated_by: item?.updated_by ?? null,
   })).filter((item) => item.guild_id);
@@ -8053,6 +8128,26 @@ function hydrateGuardInvitationForm() {
   updateDirtyState("guardInvitation");
 }
 
+function hydrateGuardBotCheckForm() {
+  const form = state.guard.botCheckForm;
+  const guilds = guardConfigurableGuilds();
+  const guildIds = new Set(guilds.map((guild) => guild.id));
+  const fallbackGuildId = guilds[0]?.id ?? "";
+  const guildId = [
+    form.guild_id,
+    state.guard.botCheckSettings[0]?.guild_id,
+    state.guard.verificationForm.guild_id,
+    state.guard.status.guilds?.[0]?.id,
+  ].find((id) => id && guildIds.has(id)) ?? fallbackGuildId;
+  const savedForm = guardBotCheckFormFromSettings(guildId);
+  const preserveDirtyForm = isViewDirty("guardBotCheck") && form.guild_id === guildId;
+  state.guard.savedBotCheckForm = cloneState(savedForm);
+  if (!preserveDirtyForm) {
+    state.guard.botCheckForm = cloneState(savedForm);
+  }
+  updateDirtyState("guardBotCheck");
+}
+
 function hydrateGuardOperatorNoticesForm() {
   const form = state.guard.operatorNoticesForm;
   const guilds = guardConfigurableGuilds();
@@ -8143,6 +8238,10 @@ function applyGuardInvitationSettingsForGuild(guildId) {
   rememberSavedGuardInvitationForm(guardInvitationFormFromSettings(guildId));
 }
 
+function applyGuardBotCheckSettingsForGuild(guildId) {
+  rememberSavedGuardBotCheckForm(guardBotCheckFormFromSettings(guildId));
+}
+
 function applyGuardOperatorNoticesSettingsForGuild(guildId) {
   rememberSavedGuardOperatorNoticesForm(guardOperatorNoticesFormFromSettings(guildId));
 }
@@ -8174,6 +8273,7 @@ function applyGuardSettingsForGuild(guildId) {
   state.guard.auditGuildId = String(guildId ?? "");
   applyGuardVerificationSettingsForGuild(guildId);
   applyGuardInvitationSettingsForGuild(guildId);
+  applyGuardBotCheckSettingsForGuild(guildId);
   applyGuardOperatorNoticesSettingsForGuild(guildId);
   applyGuardModerationSettingsForGuild(guildId);
   applyGuardLoggingSettingsForGuild(guildId);
@@ -8246,6 +8346,9 @@ function renderGuardFeatureContent(feature) {
   if (feature?.id === "verification") {
     return renderGuardVerification();
   }
+  if (feature?.id === "bot-check") {
+    return renderGuardBotCheck();
+  }
   if (feature?.id === "invitation") {
     return renderGuardInvitation();
   }
@@ -8278,6 +8381,49 @@ function renderGuardFunctionSidebar() {
         ${visibleGuardFeatures().map(renderGuardFunctionNavItem).join("")}
       </div>
     </aside>
+  `;
+}
+
+function renderGuardBotCheck() {
+  const form = normalizeGuardBotCheckForm(state.guard.botCheckForm);
+  const selectedGuild = activeGuardSelectedGuild();
+  const dirty = isViewDirty("guardBotCheck");
+  return `
+    ${renderGuardApiNotice()}
+    <section class="settings-panel guard-verification-panel" id="guard-bot-check-settings">
+      <div class="settings-panel__header">
+        <div class="panel-heading">${icon("bot")}<h2>新規BOTの承認</h2></div>
+        <div class="settings-panel__header-actions">
+          <span class="feature-status ${state.guard.source === "api" ? "feature-status--on" : ""}">${state.guard.source === "api" ? "設定可能" : "未接続"}</span>
+          <button class="icon-button icon-button--primary save-button ${dirty ? "save-button--dirty" : ""}" type="button" data-action="save-guard-bot-check-settings" data-save-view="guardBotCheck" ${state.guard.botCheckSaving ? "disabled" : ""}>
+            ${icon("save")}<span>${state.guard.botCheckSaving ? "保存中" : "変更を保存"}</span>
+          </button>
+        </div>
+      </div>
+      <div class="status-banner guard-privacy-note">
+        ${icon("shield")}<span>有効にすると、新しく参加したBOTを専用ロールで隔離し、指定人数のサーバー管理者がDMの同意ボタンを押すまでチャンネルを見られないようにします。アプリコマンドの利用権限はDiscordのサーバー連携設定で別途管理されます。</span>
+      </div>
+      ${selectedGuild ? `<p class="guard-inline-hint">対象サーバー: <strong>${escapeHtml(selectedGuild.name)}</strong></p>` : `<p class="guard-inline-hint">サーバー一覧から設定対象を選択してください。</p>`}
+      ${state.guard.botCheckError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.botCheckError)}</span></p>` : ""}
+      ${state.guard.botCheckMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.botCheckMessage)}</span></p>` : ""}
+      <form class="settings-grid guard-verification-form" data-guard-bot-check-form>
+        <div class="field guard-selected-server">
+          <span>選択中のサーバー</span>
+          <strong>${escapeHtml(selectedGuild?.name ?? "未選択")}</strong>
+          <small>${escapeHtml(selectedGuild?.id ?? "")}</small>
+        </div>
+        <label class="toggle-row guard-verification-toggle">
+          <input type="checkbox" data-guard-bot-check-field="enabled" ${form.enabled ? "checked" : ""} />
+          <span><strong>新しいBOTの承認を有効にする</strong><small>設定をOFFにすると、承認待ちBOTの隔離も解除します。</small></span>
+        </label>
+        <label class="field">
+          <span>必要な管理者の同意人数</span>
+          <input type="number" min="1" max="100" step="1" value="${escapeAttribute(form.required_approvals)}" data-guard-bot-check-field="required_approvals" />
+          <small>サーバー所有者またはAdministrator権限を持つ人が同意できます。</small>
+        </label>
+      </form>
+      <p class="guard-inline-hint">有効化にはGuardの「ロール管理」「チャンネル管理」「メンバーをキック」権限が必要です。Administratorやロール管理など強いサーバー権限を持つBOTは隔離できないため、承認後に再招待できるよう一時退出させます。設定変更にはサーバー所有者またはAdministrator権限が必要です。</p>
+    </section>
   `;
 }
 
@@ -9204,6 +9350,10 @@ function guardInvitationSelectedGuild() {
   return guardConfigurableGuilds().find((guild) => guild.id === state.guard.invitationForm.guild_id) ?? null;
 }
 
+function guardBotCheckSelectedGuild() {
+  return guardConfigurableGuilds().find((guild) => guild.id === state.guard.botCheckForm.guild_id) ?? null;
+}
+
 function guardOperatorNoticesSelectedGuild() {
   return guardConfigurableGuilds().find((guild) => guild.id === state.guard.operatorNoticesForm.guild_id) ?? null;
 }
@@ -9230,6 +9380,9 @@ function activeGuardSelectedGuild() {
   }
   if (featureId === "invitation") {
     return guardInvitationSelectedGuild();
+  }
+  if (featureId === "bot-check") {
+    return guardBotCheckSelectedGuild();
   }
   if (featureId === "operator-notices") {
     return guardOperatorNoticesSelectedGuild();
@@ -9497,6 +9650,83 @@ function updateGuardOperatorNoticesField(target, options = { renderAfter: true }
   if (options.renderAfter) {
     render();
   }
+}
+
+function updateGuardBotCheckField(target, options = { renderAfter: true }) {
+  if (state.guard.botCheckSaving) return;
+  const field = target.dataset.guardBotCheckField;
+  if (!field || !["enabled", "required_approvals"].includes(field)) return;
+  const value = target instanceof HTMLInputElement && target.type === "checkbox" ? target.checked : target.value;
+  state.guard.botCheckForm = normalizeGuardBotCheckForm({
+    ...state.guard.botCheckForm,
+    [field]: value,
+  });
+  state.guard.botCheckError = null;
+  state.guard.botCheckMessage = null;
+  updateDirtyState("guardBotCheck");
+  if (options.renderAfter) render();
+}
+
+async function saveGuardBotCheckSettings() {
+  if (state.guard.botCheckSaving) return false;
+  if (!state.guard.apiBase) {
+    state.guard.botCheckError = "Guard APIに接続できません。";
+    render();
+    return false;
+  }
+  const guardSession = captureGuardSessionIdentity();
+  if (!guardSession) {
+    state.guard.botCheckError = "ログインが必要です。";
+    render();
+    return false;
+  }
+  const form = normalizeGuardBotCheckForm(state.guard.botCheckForm);
+  if (!form.guild_id) {
+    state.guard.botCheckError = "サーバーを選択してください。";
+    render();
+    return false;
+  }
+
+  state.guard.botCheckSaving = true;
+  state.guard.botCheckError = null;
+  state.guard.botCheckMessage = null;
+  render();
+
+  let saved = false;
+  try {
+    const payload = await guardFetchJson(guardApiUrl("/bot-check/settings"), {
+      method: "POST",
+      body: JSON.stringify({ settings: form }),
+    });
+    if (!guardSessionIsCurrent(guardSession)) return false;
+    state.guard.mutationGeneration += 1;
+    const settings = normalizeGuardBotCheckSettings([payload?.settings])[0] ?? form;
+    state.guard.botCheckSettings = [
+      ...state.guard.botCheckSettings.filter((item) => item.guild_id !== form.guild_id),
+      settings,
+    ];
+    if (state.guard.botCheckForm.guild_id === form.guild_id) rememberSavedGuardBotCheckForm(settings);
+    invalidateAuditLogs("guard", form.guild_id);
+    clearPendingNavigation();
+    state.guard.botCheckMessage = payload?.release_queued
+      ? "設定を保存しました。承認待ちBOTの隔離解除をGuardへ依頼しました。"
+      : payload?.release_pending
+        ? "設定をOFFにしました。Guardの次回接続時に承認待ちBOTの隔離を解除します。"
+        : payload?.retry_queued
+          ? "設定を保存しました。隔離に失敗したBOTの再確認をGuardへ依頼しました。"
+          : "設定を保存しました。";
+    saved = guardSessionIsCurrent(guardSession);
+  } catch (error) {
+    if (guardSessionIsCurrent(guardSession)) {
+      state.guard.botCheckError = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (guardSessionIsCurrent(guardSession)) {
+      state.guard.botCheckSaving = false;
+      render();
+    }
+  }
+  return saved;
 }
 
 async function saveGuardInvitationSettings() {
@@ -13789,7 +14019,7 @@ function renderUnsavedChangesPrompt() {
   if (!hasPendingNavigation() || !hasUnsavedChanges()) {
     return "";
   }
-  const saving = state.saving || state.guard.verificationSaving || state.guard.invitationSaving || state.guard.operatorNoticesSaving || state.guard.moderationSaving || state.guard.loggingSaving || state.guard.riskSaving;
+  const saving = state.saving || state.guard.verificationSaving || state.guard.invitationSaving || state.guard.operatorNoticesSaving || state.guard.moderationSaving || state.guard.loggingSaving || state.guard.riskSaving || state.guard.botCheckSaving;
   return `
     <div class="unsaved-bar" role="alert" aria-live="assertive">
       <div class="unsaved-bar__message">
@@ -14012,6 +14242,9 @@ async function saveActiveSettings() {
     if (featureId === "invitation") {
       return saveGuardInvitationSettings();
     }
+    if (featureId === "bot-check") {
+      return saveGuardBotCheckSettings();
+    }
     if (featureId === "operator-notices") {
       return saveGuardOperatorNoticesSettings();
     }
@@ -14045,6 +14278,9 @@ function discardActiveSettings() {
     if (activeGuardFeature().id === "invitation") {
       state.guard.invitationForm = cloneState(state.guard.savedInvitationForm) ?? normalizeGuardInvitationForm(null);
       state.dirtyViews.guardInvitation = false;
+    } else if (activeGuardFeature().id === "bot-check") {
+      state.guard.botCheckForm = cloneState(state.guard.savedBotCheckForm) ?? normalizeGuardBotCheckForm(null);
+      state.dirtyViews.guardBotCheck = false;
     } else if (activeGuardFeature().id === "operator-notices") {
       state.guard.operatorNoticesForm = cloneState(state.guard.savedOperatorNoticesForm) ?? normalizeGuardOperatorNoticesForm(null);
       state.dirtyViews.guardOperatorNotices = false;
@@ -14092,6 +14328,9 @@ function handleSubmit(event) {
   } else if (target instanceof HTMLFormElement && target.matches("[data-guard-invitation-form]")) {
     event.preventDefault();
     void saveGuardInvitationSettings();
+  } else if (target instanceof HTMLFormElement && target.matches("[data-guard-bot-check-form]")) {
+    event.preventDefault();
+    void saveGuardBotCheckSettings();
   } else if (target instanceof HTMLFormElement && target.matches("[data-guard-operator-notices-form]")) {
     event.preventDefault();
     void saveGuardOperatorNoticesSettings();
@@ -14228,6 +14467,8 @@ function handleClick(event) {
       void saveGuardVerificationSettings();
     } else if (action === "save-guard-invitation-settings") {
       void saveGuardInvitationSettings();
+    } else if (action === "save-guard-bot-check-settings") {
+      void saveGuardBotCheckSettings();
     } else if (action === "save-guard-operator-notices-settings") {
       void saveGuardOperatorNoticesSettings();
     } else if (action === "save-guard-moderation-settings") {
@@ -14533,6 +14774,8 @@ function handleChange(event) {
     render();
   } else if (target.dataset.guardInvitationField) {
     updateGuardInvitationField(target, { renderAfter: true });
+  } else if (target.dataset.guardBotCheckField) {
+    updateGuardBotCheckField(target, { renderAfter: true });
   } else if (target.dataset.guardOperatorNoticesField) {
     updateGuardOperatorNoticesField(target, { renderAfter: true });
   } else if (target.dataset.guardModerationGlobalField) {
@@ -14610,6 +14853,11 @@ function handleInput(event) {
 
   if (target.dataset.guardRiskField) {
     updateGuardRiskField(target, { renderAfter: false });
+    return;
+  }
+
+  if (target.dataset.guardBotCheckField) {
+    updateGuardBotCheckField(target, { renderAfter: false });
     return;
   }
 
