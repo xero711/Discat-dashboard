@@ -96,6 +96,7 @@ body {
     linear-gradient(135deg, rgba(255, 119, 200, 0.12), transparent 34%),
     linear-gradient(225deg, rgba(111, 232, 255, 0.1), transparent 36%),
     linear-gradient(180deg, #170d28 0%, #211136 55%, #2a1d42 100%);
+  background-attachment: fixed;
   transition:
     background 420ms ease,
     color 420ms ease;
@@ -122,6 +123,7 @@ html[data-dashboard-product="guard"] body {
     linear-gradient(135deg, rgba(74, 196, 221, 0.22), transparent 35%),
     linear-gradient(225deg, rgba(73, 99, 142, 0.24), transparent 38%),
     linear-gradient(180deg, #06151c 0%, #0b2230 56%, #112f3a 100%);
+  background-attachment: fixed;
 }
 
 body.body--guard::before,
@@ -138,6 +140,7 @@ html[data-dashboard-auth="guest"] body {
     radial-gradient(circle at 8% 8%, rgba(151, 92, 255, 0.34), transparent 36%),
     radial-gradient(circle at 92% 90%, rgba(48, 187, 224, 0.3), transparent 40%),
     linear-gradient(135deg, #1b0d32 0%, #26154b 30%, #19254c 60%, #092a45 100%);
+  background-attachment: fixed;
 }
 
 body.body--guest::before,
@@ -4053,8 +4056,10 @@ select.combobox-source {
   right: 0;
   z-index: 80;
   display: none;
-  max-height: 280px;
+  max-height: min(280px, calc(100vh - 16px));
+  max-height: min(280px, calc(100dvh - 16px));
   overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid rgba(111, 232, 255, 0.32);
   border-radius: 8px;
   padding: 6px;
@@ -4065,6 +4070,24 @@ select.combobox-source {
 .combobox--open .combobox__menu {
   display: grid;
   gap: 4px;
+}
+
+.combobox__menu[popover]:not(:popover-open) {
+  display: none;
+}
+
+.combobox__menu[popover]:popover-open {
+  position: fixed;
+  inset: auto;
+  z-index: 1000;
+  display: grid;
+  margin: 0;
+  gap: 4px;
+}
+
+.combobox__menu[data-placement="top"] {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 
 .combobox__group {
