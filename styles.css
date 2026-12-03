@@ -11164,14 +11164,14 @@ body.body--guard,
   --aurora-c: rgba(255, 224, 140, 0.1);
 }
 
-/* Soft starry aurora backdrop (dark pastel night) */
+/* Soft starry aurora backdrop (no background-attachment: fixed so scrolling & compositing stay 120fps) */
 body {
   background:
     radial-gradient(640px 420px at 8% -4%, var(--aurora-a), transparent 72%),
     radial-gradient(580px 420px at 94% 6%, var(--aurora-b), transparent 72%),
     radial-gradient(520px 380px at 52% 104%, var(--aurora-c), transparent 74%),
     var(--bg);
-  background-attachment: fixed;
+  background-attachment: scroll;
 }
 
 /* ---------- ☀️ Fluffy Pastel Light Theme ("ふわふわパステル") ---------- */
@@ -12384,6 +12384,63 @@ html[data-starfield="active"] .app-shell--product-transition::after {
 /* Keep the dashboard content switch subtle (no jarring sideways slide) */
 .app-shell--product-transition .dashboard {
   animation: none;
+}
+
+/* Remove heavy per-frame backdrop-filter blur readbacks when live GPU background canvas is running */
+.function-sidebar,
+.guild-list,
+.unsaved-bar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-starfield="active"] body {
+  transition: none;
+}
+
+html[data-starfield="active"] .topbar {
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--accent) 11%, color-mix(in srgb, var(--surface) 94%, transparent)),
+    color-mix(in srgb, var(--surface) 93%, transparent) 55%,
+    color-mix(in srgb, var(--pink) 8%, color-mix(in srgb, var(--surface) 94%, transparent))
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-starfield="active"] body.body--light .topbar {
+  background: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.96),
+    color-mix(in srgb, var(--surface-2) 92%, rgba(255, 255, 255, 0.96))
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Keep View Transitions (used only when GPU background is off) pure compositor opacity with zero blur stall */
+::view-transition-old(root) {
+  animation: product-view-fade-out-fast 160ms ease-out both;
+}
+
+::view-transition-new(root) {
+  animation: product-view-fade-in-fast 220ms ease-out both;
+}
+
+@keyframes product-view-fade-out-fast {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes product-view-fade-in-fast {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* Hide static tiled dot layer while the smooth GPU scene canvas is active */

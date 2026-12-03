@@ -1566,7 +1566,8 @@ function renderProductTransition(fromProduct, toProduct) {
   }
 
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!prefersReducedMotion && typeof document.startViewTransition === "function") {
+  const gpuSceneActive = document.documentElement.dataset.starfield === "active";
+  if (!prefersReducedMotion && !gpuSceneActive && typeof document.startViewTransition === "function") {
     state.productTransition = { from: fromProduct, to: toProduct, rendered: true };
     const transition = document.startViewTransition(() => render());
     transition.finished
