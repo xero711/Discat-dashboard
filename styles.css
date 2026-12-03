@@ -12307,4 +12307,35 @@ input[type="checkbox"]:checked {
   .guest-mascot {
     animation: none;
   }
+
+  .starfield-canvas {
+    display: none !important;
+  }
+}
+
+/* ---------- GPU-Accelerated Calm Starry Sky Background (PC + Hardware Accel Only) ---------- */
+
+.starfield-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 650ms ease, visibility 0s linear 650ms;
+}
+
+html[data-starfield="active"] .starfield-canvas {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 650ms ease, visibility 0s linear 0s;
+}
+
+/* Hide static tiled dot layer while the smooth GPU starfield canvas is active */
+html[data-starfield="active"] body::before,
+html[data-starfield="active"] body.body--light::before {
+  opacity: 0;
+  transition: opacity 450ms ease;
 }
