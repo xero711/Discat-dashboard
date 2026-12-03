@@ -182,6 +182,10 @@ const USER_PANEL_TABS = [
   { id: "playlist", label: "プレイリスト", icon: "music" },
   { id: "activity", label: "アクティビティ", icon: "activity" },
 ];
+const GUARD_ADMIN_TABS = [
+  { id: "bot", label: "BOT詳細", icon: "activity" },
+  { id: "registry", label: "荒らし登録管理", icon: "alert" },
+];
 const HOST_ADMIN_TABS = [
   { id: "bot", label: "BOT詳細", icon: "activity" },
   { id: "playlists", label: "ユーザープレイリスト", icon: "music" },
@@ -929,6 +933,7 @@ const state = {
   hostInviteLinks: {},
   hostLastUpdatedAt: null,
   activeHostAdminTab: "bot",
+  activeGuardAdminTab: "bot",
   activeHostDatabaseCategory: "all",
   adminPlaylists: [],
   adminPlaylistsLoading: false,
@@ -5798,6 +5803,7 @@ function resetSessionState() {
   state.hostInviteLinks = {};
   state.hostLastUpdatedAt = null;
   state.activeHostAdminTab = "bot";
+  state.activeGuardAdminTab = "bot";
   state.activeHostDatabaseCategory = "all";
   state.adminPlaylists = [];
   state.adminPlaylistsLoading = false;
@@ -9768,7 +9774,7 @@ function renderGuardDashboard() {
   const selectedGuild = activeGuardSelectedGuild();
   const pageTitle =
     feature.id === "admin"
-      ? "BOT詳細"
+      ? "BOT管理"
       : feature.id === "abuse-registry"
         ? "全サーバー共通"
       : selectedGuild?.name ?? (guardConfigurableGuilds().length ? "サーバーを選択" : "設定可能なサーバーなし");
@@ -9779,7 +9785,7 @@ function renderGuardDashboard() {
         <div class="workspace-layout workspace-layout--guard">
           ${renderGuardFunctionSidebar()}
           <div class="workspace-main">
-            ${renderWorkspaceTitle(pageTitle, feature.label, feature.help, guardWorkspaceSteps(feature), ["admin", "abuse-registry"].includes(feature.id) ? "shield" : "server")}
+            ${renderWorkspaceTitle(pageTitle, feature.label, feature.help, guardWorkspaceSteps(feature), feature.id === "admin" ? "settings" : feature.id === "abuse-registry" ? "shield" : "server")}
             ${renderNextStepsPanel("guard")}
             ${renderGuardFeatureContent(feature)}
           </div>
@@ -16398,12 +16404,13 @@ function hostDatabaseCategoryLabel(categoryId) {
 function renderGuardHostAdminPanel() {
   const status = state.guard.status;
   const user = status.user ?? null;
+  const activeTab = normalizedGuardAdminTab();
   const refreshBusy = state.guard.loading || Boolean(state.guard.adminInviteRunning);
   return `
     <section class="settings-panel host-admin" aria-label="Guard BOT管理者用ページ">
       <div class="settings-panel__header">
         <div class="panel-heading">
-          ${icon("activity")}<h2>BOT詳細</h2>
+          ${icon("activity")}<h2>管理者用</h2>
         </div>
         <div class="host-admin__toolbar">
           <span class="refresh-pill ${refreshBusy ? "refresh-pill--loading" : ""}">
@@ -16417,13 +16424,66 @@ function renderGuardHostAdminPanel() {
       ${renderGuardApiNotice()}
       ${state.guard.adminError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.adminError)}</span></p>` : ""}
       ${state.guard.adminMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.adminMessage)}</span></p>` : ""}
+      ${renderGuardAdminTabs(activeTab, status)}
+      <div class="host-admin__tab-panel" role="tabpanel" id="guard-admin-panel-${escapeAttribute(activeTab)}" aria-labelledby="guard-admin-tab-${escapeAttribute(activeTab)}">
+        ${activeTab === "registry" ? renderGuardAbuseAdminPanel() : renderGuardAdminBotTab(status, user)}
+      </div>
+    </section>
+  `;
+}
+
+function normalizedGuardAdminTab() {
+  return GUARD_ADMIN_TABS.some((tab) => tab.id === state.activeGuardAdminTab)
+    ? state.activeGuardAdminTab
+    : "bot";
+}
+
+function renderGuardAdminTabs(activeTab, status) {
+  return `
+    <div class="host-admin-tabs host-admin-tabs--two" role="tablist" aria-label="Guard管理者用ページ表示">
+      ${GUARD_ADMIN_TABS.map((tab) => {
+        const selected = activeTab === tab.id;
+        return `
+          <button
+            id="guard-admin-tab-${escapeAttribute(tab.id)}"
+            class="host-admin-tab ${selected ? "host-admin-tab--active" : ""}"
+            type="button"
+            role="tab"
+            aria-selected="${selected}"
+            aria-controls="guard-admin-panel-${escapeAttribute(tab.id)}"
+            data-guard-admin-tab="${escapeAttribute(tab.id)}"
+          >
+            ${icon(tab.icon)}
+            <span>${escapeHtml(tab.label)}</span>
+            <strong>${escapeHtml(guardAdminTabMeta(tab.id, status))}</strong>
+          </button>
+        `;
+      }).join("")}
+    </div>
+  `;
+}
+
+function guardAdminTabMeta(tabId, status) {
+  if (tabId === "registry") {
+    const registry = state.guard.abuseRegistry;
+    if (registry.loading && !registry.loaded) {
+      return "取得中";
+    }
+    const waiting = registry.cases.filter((item) => item.status === "pending").length
+      + registry.appeals.filter((item) => item.status === "pending").length;
+    return `審査待ち ${waiting}件`;
+  }
+  return botStatusLabel(status);
+}
+
+function renderGuardAdminBotTab(status, user) {
+  return `
       <div class="host-metrics">
         ${renderMetricTile("BOT起動時間", formatDuration(status.uptime_seconds), formatDateTime(status.started_at), Boolean(status.online))}
         ${renderMetricTile("Discord Ping", status.latency_ms == null ? "測定中" : `${status.latency_ms}ms`, `${status.guild_count}サーバー / ${status.member_count}メンバー`, Boolean(status.online))}
         ${renderMetricTile("API接続", state.guard.source === "api" ? "接続中" : "未接続", state.guard.health?.api_contract_version || "未取得", state.guard.source === "api")}
         ${renderMetricTile("Security Log", status.security_log_enabled ? "有効" : "無効", status.security_log_path, status.security_log_enabled)}
       </div>
-      ${renderGuardAbuseAdminPanel()}
       ${renderAdminGuildAccessPanel({
         botLabel: "Discat Guard",
         guilds: status.guilds ?? [],
@@ -16461,7 +16521,6 @@ function renderGuardHostAdminPanel() {
           ])}
         </section>
       </div>
-    </section>
   `;
 }
 
@@ -17682,6 +17741,15 @@ function handleClick(event) {
     state.activeUserPanelTab = USER_PANEL_TABS.some((tab) => tab.id === userPanelTabEl.dataset.userPanelTab)
       ? userPanelTabEl.dataset.userPanelTab
       : "playlist";
+    render();
+    return;
+  }
+
+  const guardAdminTabEl = target.closest("[data-guard-admin-tab]");
+  if (guardAdminTabEl) {
+    state.activeGuardAdminTab = GUARD_ADMIN_TABS.some((tab) => tab.id === guardAdminTabEl.dataset.guardAdminTab)
+      ? guardAdminTabEl.dataset.guardAdminTab
+      : "bot";
     render();
     return;
   }

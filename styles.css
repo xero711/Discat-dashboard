@@ -10484,6 +10484,21 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   background: var(--surface);
 }
 
+/* Guard's admin page has two tabs styled like One's four; they stay side by side on phones */
+.host-admin-tabs--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* admin cards in one row share a height; their content stays at the top instead of spreading out */
+.host-card {
+  align-content: start;
+}
+
+/* a card header's action sits at the right edge, like its count badge */
+.host-card__header > .icon-button:last-child {
+  margin-left: auto;
+}
+
 /* the backdrop behind the loader is a rounded panel like the rest of the page */
 .connection-loading-layer,
 .app-shell--guard .connection-loading-layer {
