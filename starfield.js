@@ -7,7 +7,7 @@
   const SLOW_FRAME_THRESHOLD_MS = 24;
   const SLOW_FRAME_SUSTAINED_MS = 2200;
   const SLOW_FRAME_SESSION_KEY = "discat_starfield_throttled";
-  const TRANSITION_DURATION_MS = 960;
+  const TRANSITION_DURATION_MS = 780;
 
   const MOBILE_UA_PATTERN = /Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle|Opera Mini|IEMobile/i;
   const SOFTWARE_RENDERER_PATTERN =
@@ -665,6 +665,9 @@
     let currentProduct = "one";
     let currentTheme = "dark";
     let oneSprites = [];
+    let oneBackdropLayer = null;
+    let guardBackdropLayer = null;
+    let backdropTheme = "";
     let stars = [];
     let pcbBoard = null;
     let pcbBaseLayer = null;
@@ -724,6 +727,43 @@
       return product === "guard" ? getGuardPalette(theme) : getOnePalette(theme);
     }
 
+    function buildBackdropLayer(pal) {
+      const bw = Math.max(1, Math.ceil(width * 0.5));
+      const bh = Math.max(1, Math.ceil(height * 0.5));
+      const off = doc.createElement("canvas");
+      off.width = bw;
+      off.height = bh;
+      const octx = off.getContext("2d");
+      if (!octx) {
+        return null;
+      }
+      octx.fillStyle = pal.bgColor;
+      octx.fillRect(0, 0, bw, bh);
+
+      const maxDim = Math.max(bw, bh);
+      const topGrad = octx.createRadialGradient(bw * 0.12, 0, 0, bw * 0.12, 0, maxDim * 0.62);
+      topGrad.addColorStop(0, pal.bgTintTop);
+      topGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      octx.fillStyle = topGrad;
+      octx.fillRect(0, 0, bw, bh);
+
+      const sideGrad = octx.createRadialGradient(bw * 0.92, bh * 0.12, 0, bw * 0.92, bh * 0.12, maxDim * 0.56);
+      sideGrad.addColorStop(0, pal.bgTintBottom);
+      sideGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      octx.fillStyle = sideGrad;
+      octx.fillRect(0, 0, bw, bh);
+      return off;
+    }
+
+    function rebuildBackdropLayers() {
+      if (width <= 0 || height <= 0) {
+        return;
+      }
+      oneBackdropLayer = buildBackdropLayer(getOnePalette());
+      guardBackdropLayer = buildBackdropLayer(getGuardPalette());
+      backdropTheme = currentTheme;
+    }
+
     function rebuildSceneAssets() {
       const onePal = getOnePalette();
       oneSprites = buildStarSprites(doc, onePal);
@@ -736,6 +776,7 @@
         }
         pcbBaseLayer = buildPcbBaseLayer(doc, pcbBoard, getGuardPalette(), dpr);
         pcbBaseTheme = currentTheme;
+        rebuildBackdropLayers();
       }
     }
 
@@ -756,6 +797,7 @@
       pcbBoard = createCircuitBoard(width, height);
       pcbBaseLayer = buildPcbBaseLayer(doc, pcbBoard, getGuardPalette(), dpr);
       pcbBaseTheme = currentTheme;
+      rebuildBackdropLayers();
       pcbPulses = [];
     }
 
@@ -841,9 +883,11 @@
         direction,
         fromProduct: prevProduct,
         toProduct: nextProduct,
-        startAt: nowMs,
+        // Anchor startAt on the first actual painted rAF frame so DOM re-render never skips early frames.
+        startAt: null,
         durationMs: TRANSITION_DURATION_MS,
       };
+      lastRenderAt = 0;
     }
 
     function stepAndDrawOneScene(targetCtx, dtSec, nowMs) {
@@ -1044,20 +1088,16 @@
     }
 
     function fillBackdropForProduct(targetCtx, product) {
+      if (backdropTheme !== currentTheme || !oneBackdropLayer || !guardBackdropLayer) {
+        rebuildBackdropLayers();
+      }
+      const layer = product === "guard" ? guardBackdropLayer : oneBackdropLayer;
+      if (layer) {
+        targetCtx.drawImage(layer, 0, 0, width, height);
+        return;
+      }
       const pal = getPaletteForProduct(product);
       targetCtx.fillStyle = pal.bgColor;
-      targetCtx.fillRect(0, 0, width, height);
-
-      const topGrad = targetCtx.createRadialGradient(width * 0.12, 0, 0, width * 0.12, 0, Math.max(width, height) * 0.62);
-      topGrad.addColorStop(0, pal.bgTintTop);
-      topGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-      targetCtx.fillStyle = topGrad;
-      targetCtx.fillRect(0, 0, width, height);
-
-      const sideGrad = targetCtx.createRadialGradient(width * 0.92, height * 0.12, 0, width * 0.92, height * 0.12, Math.max(width, height) * 0.56);
-      sideGrad.addColorStop(0, pal.bgTintBottom);
-      sideGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-      targetCtx.fillStyle = sideGrad;
       targetCtx.fillRect(0, 0, width, height);
     }
 
@@ -1079,6 +1119,9 @@
       ctx.clearRect(0, 0, width, height);
 
       if (transition) {
+        if (transition.startAt === null) {
+          transition.startAt = nowMs;
+        }
         const rawProgress = (nowMs - transition.startAt) / transition.durationMs;
         if (rawProgress >= 1) {
           transition = null;
@@ -1087,7 +1130,7 @@
           return;
         }
         const t = Math.max(0, Math.min(1, rawProgress));
-        // Gentle cubic ease-in-out so the background glides naturally without snapping
+        // Silky cubic ease-in-out at full native monitor refresh rate (60/120/144Hz+)
         const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
         const feather = Math.min(200, Math.max(120, height * 0.22));
         const wipeY = eased * (height + feather) - feather * 0.5;
@@ -1111,7 +1154,7 @@
         drawSceneByProduct(ctx, transition.toProduct, dtSec, nowMs);
         ctx.restore();
 
-        // Soft, wide feathered blend band at the background horizon (zero harsh line, strictly z-index: 0)
+        // Single soft feathered blend band at the background horizon (zero harsh line, strictly z-index: 0)
         const envelope = Math.sin(t * Math.PI);
         const toPal = getPaletteForProduct(transition.toProduct);
         const fromPal = getPaletteForProduct(transition.fromProduct);
@@ -1121,20 +1164,13 @@
 
         const baseBlend = ctx.createLinearGradient(0, blendTop, 0, blendBottom);
         baseBlend.addColorStop(0, "rgba(0, 0, 0, 0)");
-        baseBlend.addColorStop(0.45, toPal.bgColor);
-        baseBlend.addColorStop(0.55, fromPal.bgColor);
+        baseBlend.addColorStop(0.42, toPal.bgColor);
+        baseBlend.addColorStop(0.5, toPal.seamTint);
+        baseBlend.addColorStop(0.58, fromPal.bgColor);
         baseBlend.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.save();
-        ctx.globalAlpha = 0.52 * envelope;
+        ctx.globalAlpha = 0.65 * envelope;
         ctx.fillStyle = baseBlend;
-        ctx.fillRect(0, blendTop, width, feather * 1.1);
-
-        const softMist = ctx.createLinearGradient(0, blendTop, 0, blendBottom);
-        softMist.addColorStop(0, "rgba(0, 0, 0, 0)");
-        softMist.addColorStop(0.5, toPal.seamTint);
-        softMist.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.globalAlpha = envelope;
-        ctx.fillStyle = softMist;
         ctx.fillRect(0, blendTop, width, feather * 1.1);
         ctx.restore();
         return;
@@ -1151,7 +1187,10 @@
       if (doc.hidden) {
         return;
       }
-      if (lastRenderAt && nowMs - lastRenderAt < TARGET_FRAME_INTERVAL_MS) {
+      // Run at full native monitor refresh rate (60/120/144Hz+) whenever motion is active
+      // (transition wipe, shooting star, or PCB electric pulse); throttle to 30fps at calm idle.
+      const hasActiveMotion = Boolean(transition || shootingStar || pcbPulses.length > 0);
+      if (!hasActiveMotion && lastRenderAt && nowMs - lastRenderAt < TARGET_FRAME_INTERVAL_MS) {
         return;
       }
       lastRenderAt = nowMs;
@@ -1159,7 +1198,7 @@
       const drawStart = win.performance ? win.performance.now() : nowMs;
       drawFrame(nowMs);
       const drawEnd = win.performance ? win.performance.now() : nowMs;
-      if (slowTracker.record(drawEnd - drawStart, nowMs)) {
+      if (!transition && slowTracker.record(drawEnd - drawStart, nowMs)) {
         writeSessionThrottled(win);
         deactivate("slow-frame-fallback");
       }
