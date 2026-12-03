@@ -14,6 +14,7 @@ const GUARD_BOT_PERMISSIONS = "4785635568372983";
 const AUTH_TOKEN_STORAGE_KEY = "discat_one_session_token";
 const AUTH_TOKEN_COOKIE_NAME = "discat_one_session_token";
 const AUTH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
+const PLAYLIST_IMPORT_STORAGE_KEY = "discat_one_playlist_import_v1";
 const REQUEST_TIMEOUT_MS = 60000;
 const SERVICE_STATUS_TIMEOUT_MS = 10000;
 const SERVICE_STATUS_REFRESH_INTERVAL_MS = 30000;
@@ -26,6 +27,10 @@ const GUARD_OPERATION_POLL_MAX_MS = 1000;
 const GUARD_OPERATION_TIMEOUT_MS = 55000;
 const GUARD_PANEL_SUCCESS_STATUSES = new Set(["published", "disabled", "unchanged"]);
 const GUILD_OPTIONS_REFRESH_INTERVAL_MS = 60000;
+// サーバー一覧の再確認: BOT招待ページを開いてからこの時間内に画面へ戻ったときだけ自動で再確認する。
+const GUILD_LIST_INVITE_RECHECK_WINDOW_MS = 30 * 60 * 1000;
+const GUILD_LIST_INVITE_RETURN_GRACE_MS = 1500;
+const GUILD_LIST_AUTO_RECHECK_MIN_INTERVAL_MS = 5000;
 const HOST_REFRESH_INTERVAL_MS = 5000;
 const TRANSIENT_LOADING_DELAY_MS = 280;
 const CONNECTION_LOADING_EXIT_MS = 180;
@@ -73,9 +78,21 @@ const AUDIT_ACTION_LABELS = {
   "guard.abuse_registry.remove_alt": "別アカウント削除",
   "guard.logging.update": "ログ機能設定の保存",
   "guard.risk.update": "危険度判断設定の保存",
+  "guard.bot_check.update": "新規BOT承認設定の保存",
+  "guard.security.update": "総合セキュリティ設定の保存",
 };
 const AUDIT_FIELD_LABELS = {
   external_apps_blocked: "全チャンネルの外部アプリ禁止",
+  alert_channel_id: "セキュリティ通知チャンネル",
+  preset: "セキュリティプリセット",
+  dry_run_until: "お試しモード終了日時",
+  anti_nuke: "サーバー破壊対策 (Anti-Nuke)",
+  raid_mode: "自動レイド防御",
+  phishing: "詐欺URL・危険ファイル防御",
+  escalation: "段階的ストライク処罰",
+  trust: "常連メンバー自動緩和",
+  backup: "構成バックアップ",
+  required_approvals: "必要な管理者の同意人数",
   value: "値",
   guild_id: "サーバーID",
   enabled: "有効状態",
@@ -85,7 +102,7 @@ const AUDIT_FIELD_LABELS = {
   log_channel_id: "ログチャンネル",
   log_channel_ids: "ログチャンネル",
   role_id: "ロール",
-  duplicate_action: "同一端末検知時の処置",
+  duplicate_action: "同じブラウザーでの認証を検知した時の処置",
   restricted_guild_check_enabled: "荒らしサーバー参加チェック",
   dm_warning_enabled: "オーナーDM通知",
   features: "機能",
@@ -117,6 +134,7 @@ const AUDIT_FIELD_LABELS = {
   user_dictionary: "ユーザー辞書",
   auto_join_rules: "自動読み上げルール",
   welcome_message: "歓迎メッセージ",
+  leave_message: "退出メッセージ",
   message: "メッセージ",
   global_chat_channel_id: "グローバルチャット",
   sticky_messages: "固定メッセージ",
@@ -154,8 +172,8 @@ const SUPPORT_REQUIREMENTS = [
 
 const USER_PAGE = {
   id: "user",
-  label: "ユーザーページ",
-  eyebrow: "ユーザー",
+  label: "マイページ",
+  eyebrow: "マイページ",
   description: "プロフィールとプレイリスト",
   icon: "user",
   view: "user",
@@ -251,6 +269,15 @@ const SETTINGS_PAGES = [
     eyebrow: "参加",
     description: "新規メンバーへの案内",
     help: "メンバー参加時に、指定チャンネルへ歓迎メッセージを送信します。",
+    icon: "message",
+    view: "features",
+  },
+  {
+    id: "leave-message",
+    label: "退出メッセージ",
+    eyebrow: "退出",
+    description: "退出時のメッセージ",
+    help: "メンバー退出時に、指定チャンネルへメッセージを送信します。",
     icon: "message",
     view: "features",
   },
@@ -393,9 +420,23 @@ const GUARD_FEATURES = [
   {
     id: "verification",
     label: "認証",
-    description: "認証ボタン、付与ロール、同一端末検知時の処置、荒らしサーバー参加チェックを設定します。",
-    help: "サーバーごとに認証ボタン、ログチャンネル、付与ロール、同一端末検知時の処置、荒らしサーバー参加チェックを設定します。",
+    description: "認証ボタン、付与ロール、ブラウザーの重複検知時の処置などを設定します。",
+    help: "サーバーごとに認証ボタン、ログチャンネル、付与ロール、ブラウザーの重複検知時の処置、荒らしサーバー参加チェックを設定します。",
     icon: "lock",
+  },
+  {
+    id: "security",
+    label: "総合セキュリティ",
+    description: "Anti-Nuke、詐欺URL・危険ファイル防御、自動レイド防御、常連保護を一括管理します。",
+    help: "プリセット1クリックでおすすめ設定を反映できます。24時間お試しモードを使えば、日常への影響を確認してから本番運用できます。",
+    icon: "shield",
+  },
+  {
+    id: "bot-check",
+    label: "BOT承認",
+    description: "新しく参加するBOTを隔離し、管理者の同意後に利用できるようにします。",
+    help: "参加したBOTをGuardが専用ロールで隔離します。設定人数の管理者がDMのボタンで同意すると解除します。",
+    icon: "bot",
   },
   {
     id: "invitation",
@@ -556,6 +597,42 @@ const GUARD_RISK_ACTIONS = [
   { id: "log", label: "ログのみ" },
   { id: "kick", label: "キック" },
   { id: "ban", label: "BAN" },
+];
+
+const GUARD_SECURITY_PRESETS = [
+  {
+    id: "light",
+    label: "ライト（日常最優先）",
+    description: "誤爆ゼロ重視。破壊対策・詐欺防御・自動レイドを有効化し、常連緩和を広めにします。",
+  },
+  {
+    id: "balanced",
+    label: "バランス推奨（おすすめ）",
+    description: "ほとんどのサーバー向け。主要防御・段階ストライク・常連自動緩和をバランスよく有効化します。",
+  },
+  {
+    id: "strict",
+    label: "厳格（大規模向け）",
+    description: "公開・大規模サーバー向け。しきい値を厳しくし、レイド中の新規参加タイムアウトも有効にします。",
+  },
+];
+
+const GUARD_SECURITY_ANTI_NUKE_ACTIONS = [
+  { id: "strip_roles", label: "危険権限ロール剥奪（推奨）" },
+  { id: "log", label: "警告ログのみ" },
+  { id: "kick", label: "キック" },
+  { id: "ban", label: "BAN" },
+];
+
+const GUARD_MODERATION_RECOMMENDED_FEATURE_IDS = [
+  "invite_spam",
+  "other_links",
+  "spam",
+  "emoji_spam",
+  "mention_spam",
+  "poll_spam",
+  "automation_spam",
+  "attachment_spam",
 ];
 
 const GUARD_MODERATION_DEFAULTS = {
@@ -767,7 +844,7 @@ const GUARD_LOGGING_DEFAULTS = Object.fromEntries(
 );
 
 class ApiError extends Error {
-  constructor(status, message, requestId, code = "") {
+  constructor(status, message, requestId, code = "", payload = undefined) {
     const resolvedCode = String(code || (status ? `HTTP_${status}` : "NETWORK_ERROR"));
     const metadata = [
       `エラーコード: ${resolvedCode}`,
@@ -778,6 +855,7 @@ class ApiError extends Error {
     this.requestId = requestId;
     this.code = resolvedCode;
     this.userMessage = message;
+    this.payload = payload;
   }
 }
 
@@ -792,6 +870,23 @@ function createDefaultSupportState() {
     sending: false,
     error: null,
     success: null,
+  };
+}
+
+function createGuildListState() {
+  return {
+    loading: false,
+    loadingProduct: null,
+    error: null,
+    partial: false,
+    checkedAt: null,
+    heldGuildId: null,
+    heldGuildName: "",
+    heldProduct: null,
+    heldReason: null,
+    pendingInvite: null,
+    notice: null,
+    lastAutoCheckAt: 0,
   };
 }
 
@@ -812,10 +907,12 @@ const state = {
   productTransition: null,
   user: null,
   guilds: [],
+  guildList: createGuildListState(),
   selectedGuildId: null,
   guildDataGuildId: null,
   guildDataRequestGuildId: null,
   guildListCollapsed: true,
+  functionPickerOpen: false,
   settings: null,
   savedSettings: null,
   featureSettings: null,
@@ -858,6 +955,7 @@ const state = {
   playlistSearchQuery: "",
   playlistDragActive: false,
   playlistImportProgress: null,
+  playlistImportId: readStoredPlaylistImportId(),
   userActivity: null,
   userActivityLoading: false,
   userActivityError: null,
@@ -867,6 +965,7 @@ const state = {
   guildRankingsError: null,
   activeRankingPeriod: "daily",
   activeUserPanelTab: "playlist",
+  nextSteps: { open: !window.matchMedia("(max-width: 640px)").matches, showAll: false },
   support: createDefaultSupportState(),
   auditLogs: {
     one: createAuditLogState(),
@@ -902,8 +1001,11 @@ const state = {
     guardModeration: false,
     guardLogging: false,
     guardRisk: false,
+    guardBotCheck: false,
+    guardSecurity: false,
   },
   pendingPageId: null,
+  pendingOneGuildId: null,
   pendingProductId: null,
   pendingProductPageId: null,
   guard: {
@@ -927,12 +1029,16 @@ const state = {
     },
     mutationGeneration: 0,
     hasLoadedApiSettings: false,
+    nextStepsSettingsComplete: false,
     loadedAt: null,
     activeFeature: "verification",
     auditGuildId: "",
     source: "sample",
     status: normalizeGuardStatus(null),
     verificationSettings: [],
+    botCheckSettings: [],
+    securitySettings: [],
+    securityAvailable: true,
     invitationSettings: [],
     operatorNoticesSettings: [],
     moderationSettings: [],
@@ -956,6 +1062,8 @@ const state = {
     moderationSaving: false,
     loggingSaving: false,
     riskSaving: false,
+    botCheckSaving: false,
+    securitySaving: false,
     verificationMessage: null,
     invitationMessage: null,
     operatorNoticesMessage: null,
@@ -982,6 +1090,10 @@ const state = {
     loggingError: null,
     riskMessage: null,
     riskError: null,
+    botCheckMessage: null,
+    botCheckError: null,
+    securityMessage: null,
+    securityError: null,
     adminMessage: null,
     adminError: null,
     adminInviteRunning: null,
@@ -992,7 +1104,10 @@ const state = {
     savedModerationForm: null,
     savedLoggingForm: null,
     savedRiskForm: null,
+    savedBotCheckForm: null,
+    savedSecurityForm: null,
     pendingFeatureId: null,
+    pendingFeatureGuildId: null,
     pendingGuildId: null,
     verificationForm: {
       guild_id: "",
@@ -1004,6 +1119,8 @@ const state = {
       duplicate_action: "notify",
       restricted_guild_check_enabled: true,
     },
+    botCheckForm: { guild_id: "", enabled: false, required_approvals: 1 },
+    securityForm: defaultGuardSecurityForm(""),
     operatorNoticesForm: { guild_id: "", enabled: true, channel_id: null },
     invitationForm: {
       guild_id: "",
@@ -1050,12 +1167,14 @@ const state = {
     guardSession: 0,
     guardPublicStatus: 0,
     guildOptions: 0,
+    guildList: 0,
     ticketPanel: 0,
     rolePanel: 0,
   },
 };
 
 let playlistImportAbortController = null;
+let playlistImportRecoveryTimerId = null;
 
 const root = document.getElementById("root");
 const turnstileCompactMediaQuery = window.matchMedia("(max-width: 380px)");
@@ -1090,6 +1209,7 @@ const connectionLoadingUi = {
 root.addEventListener("pointerdown", handlePointerDown);
 root.addEventListener("pointerdown", handleDeferredRenderPointerDown, true);
 root.addEventListener("click", handleClick);
+root.addEventListener("auxclick", handleAuxClick);
 root.addEventListener("change", handleChange);
 root.addEventListener("input", handleInput);
 root.addEventListener("focusin", handleFocusIn);
@@ -1106,6 +1226,7 @@ document.addEventListener("visibilitychange", () => {
     cancelGuardReconnect();
     return;
   }
+  maybeRecheckGuildListAfterInvite();
   if (state.activeProduct === "guard") {
     if (state.user && getAuthToken()) {
       void ensureGuardDashboardReady({ reason: "visibility" });
@@ -1121,12 +1242,17 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 window.addEventListener("storage", handleAuthTokenStorageChange);
+window.addEventListener("focus", maybeRecheckGuildListAfterInvite);
 window.addEventListener("online", handleBrowserOnline);
 window.addEventListener("offline", handleBrowserOffline);
 window.addEventListener("beforeunload", handleBeforeUnload);
 document.addEventListener("keydown", handleKeydown);
 document.addEventListener("pointerdown", handleDocumentPointerDown, true);
 turnstileCompactMediaQuery.addEventListener("change", handleTurnstileViewportChange);
+window.addEventListener("resize", handleComboBoxViewportChange, { passive: true });
+window.addEventListener("scroll", handleComboBoxViewportChange, { capture: true, passive: true });
+window.visualViewport?.addEventListener("resize", handleComboBoxViewportChange, { passive: true });
+window.visualViewport?.addEventListener("scroll", handleComboBoxViewportChange, { passive: true });
 
 async function boot() {
   const params = new URLSearchParams(window.location.search);
@@ -1184,6 +1310,9 @@ async function boot() {
     return;
   }
   await loadOneDashboardData();
+  if (state.user && state.playlistImportId) {
+    void restoreStoredPlaylistImport();
+  }
 }
 
 function normalizeProductId(value) {
@@ -1375,6 +1504,9 @@ async function activateProductPage(productId, options = {}) {
   }
   const previousProduct = state.activeProduct;
   state.activeProduct = nextProduct;
+  // 別製品向けに走っていた一覧の再確認結果や保留表示は持ち越さない。
+  cancelGuildListRefresh();
+  clearGuildListProductState();
   if (nextPageId) {
     state.activePage = nextPageId;
   }
@@ -1528,6 +1660,8 @@ async function loadGuardDashboardData() {
   render();
   await ensureGuardDashboardReady({ reason: "initial", silent: true, renderAfter: false });
   hydrateGuardVerificationForm();
+  hydrateGuardBotCheckForm();
+  hydrateGuardSecurityForm();
   hydrateGuardModerationForm();
   syncGuardAuditGuildId();
   const guildId = selectedAuditGuildId("guard");
@@ -1584,15 +1718,14 @@ function syncDocumentAuthPresentation(authState = dashboardAuthPresentationState
 function updateDocumentForProduct(authState = dashboardAuthPresentationState()) {
   const product = PRODUCT_META[state.activeProduct] ?? PRODUCT_META.one;
   const isGuard = product.id === "guard";
-  const guest = authState === "guest";
   const description = isGuard
-    ? "認証、監査ログ、重複端末検知を管理するDiscat Guardセキュリティダッシュボード"
+    ? "認証、監査ログ、ブラウザーの重複検知を管理するDiscat Guardセキュリティダッシュボード"
     : "Discat Botの導入、設定、読み上げを管理するDiscat Oneダッシュボード";
   const ogImage = isGuard ? GUARD_OG_IMAGE_URL : ONE_OG_IMAGE_URL;
   const shareUrl = isGuard ? `${PUBLIC_DASHBOARD_URL}guard/` : `${PUBLIC_DASHBOARD_URL}one/`;
   document.title = `${product.label} Dashboard`;
   setMetaContent("description", description);
-  setMetaContent("theme-color", guest ? "#211a48" : isGuard ? "#081a22" : "#21183f");
+  setMetaContent("theme-color", isGuard ? "#0d1a35" : "#191640");
   setMetaContent("og:site_name", product.label, "property");
   setMetaContent("og:title", `${product.label} Dashboard`, "property");
   setMetaContent("og:description", description, "property");
@@ -1623,6 +1756,38 @@ function setSiteIcon(href) {
   document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]').forEach((link) => {
     link.setAttribute("href", href);
   });
+}
+
+function readStoredPlaylistImportId() {
+  try {
+    const value = String(window.localStorage.getItem(PLAYLIST_IMPORT_STORAGE_KEY) ?? "").trim();
+    return /^[0-9a-f]{32}$/.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberPlaylistImportId(value) {
+  const importId = String(value ?? "").trim();
+  if (!/^[0-9a-f]{32}$/.test(importId)) {
+    return null;
+  }
+  state.playlistImportId = importId;
+  try {
+    window.localStorage.setItem(PLAYLIST_IMPORT_STORAGE_KEY, importId);
+  } catch {}
+  return importId;
+}
+
+function clearPlaylistImportId(expectedId = "") {
+  const storedId = readStoredPlaylistImportId();
+  if (expectedId && storedId && storedId !== expectedId) {
+    return;
+  }
+  state.playlistImportId = null;
+  try {
+    window.localStorage.removeItem(PLAYLIST_IMPORT_STORAGE_KEY);
+  } catch {}
 }
 
 function getAuthToken() {
@@ -1981,6 +2146,7 @@ async function request(path, init = {}, options = {}) {
       apiErrorMessage(response.status, payload),
       requestId,
       apiErrorCode(response.status, payload),
+      payload,
     );
   }
 
@@ -2004,6 +2170,7 @@ async function requestPlaylistImportStream(url, onEvent) {
   playlistImportAbortController?.abort();
   playlistImportAbortController = controller;
   let streamTimedOut = false;
+  let importId = "";
   let idleTimer;
   const resetIdleTimer = () => {
     window.clearTimeout(idleTimer);
@@ -2024,6 +2191,10 @@ async function requestPlaylistImportStream(url, onEvent) {
     });
     const contentType = response.headers.get("content-type") ?? "";
     const requestId = response.headers.get("x-request-id") ?? undefined;
+    importId = rememberPlaylistImportId(response.headers.get("x-playlist-import-id")) ?? "";
+    if (importId) {
+      onEvent?.("started", { import_id: importId });
+    }
     if (!response.ok) {
       const payload = contentType.includes("application/json") ? await response.json().catch(() => null) : null;
       if (response.status === 401 && sentCurrentAuthToken && token === getAuthToken()) {
@@ -2035,6 +2206,7 @@ async function requestPlaylistImportStream(url, onEvent) {
         apiErrorMessage(response.status, payload),
         requestId,
         apiErrorCode(response.status, payload),
+        payload,
       );
     }
     if (!response.body) {
@@ -2050,6 +2222,12 @@ async function requestPlaylistImportStream(url, onEvent) {
       if (!event) {
         return;
       }
+      if (!importId && isObject(event.payload)) {
+        importId = rememberPlaylistImportId(event.payload.import_id) ?? "";
+        if (importId) {
+          onEvent?.("started", { import_id: importId });
+        }
+      }
       if (event.type === "error") {
         const detail = isObject(event.payload) && typeof event.payload.detail === "string"
           ? event.payload.detail
@@ -2057,7 +2235,7 @@ async function requestPlaylistImportStream(url, onEvent) {
         const statusCode = isObject(event.payload) && Number.isInteger(event.payload.status_code)
           ? event.payload.status_code
           : 500;
-        throw new ApiError(statusCode, detail, requestId, "PLAYLIST_IMPORT_FAILED");
+        throw new ApiError(statusCode, detail, requestId, "PLAYLIST_IMPORT_FAILED", event.payload);
       }
       onEvent?.(event.type, event.payload);
       if (event.type === "complete") {
@@ -2090,6 +2268,31 @@ async function requestPlaylistImportStream(url, onEvent) {
     }
     return result;
   } catch (error) {
+    const recovered = importId ? await recoverPlaylistImportStatus(importId) : null;
+    if (recovered?.status === "completed" || recovered?.status === "partial") {
+      try {
+        const playlist = await request("/playlist/me");
+        return { ...recovered, playlist };
+      } catch {}
+    }
+    if (recovered && ["failed", "interrupted"].includes(recovered.status)) {
+      const details = {
+        message: recovered.error || "プレイリストの取り込みが中断されました。",
+        imported_count: recovered.imported_count,
+        skipped_count: recovered.skipped_count,
+        total_count: recovered.total,
+        current: recovered.current,
+        skipped_reasons: recovered.skipped_reasons,
+        retryable: true,
+      };
+      throw new ApiError(
+        503,
+        details.message,
+        undefined,
+        "PLAYLIST_IMPORT_FAILED",
+        { detail: details },
+      );
+    }
     if (streamTimedOut) {
       throw new ApiError(0, "プレイリスト取込の応答がタイムアウトしました。", undefined, "REQUEST_TIMEOUT");
     }
@@ -2112,6 +2315,24 @@ async function requestPlaylistImportStream(url, onEvent) {
       playlistImportAbortController = null;
     }
   }
+}
+
+async function recoverPlaylistImportStatus(importId) {
+  let latest = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      latest = await request(`/playlist/imports/${encodeURIComponent(importId)}`);
+    } catch {
+      return null;
+    }
+    if (!isObject(latest) || latest.status !== "running") {
+      return latest;
+    }
+    if (attempt < 3) {
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+    }
+  }
+  return latest;
 }
 
 function parsePlaylistImportStreamEvent(frame) {
@@ -2137,6 +2358,9 @@ function parsePlaylistImportStreamEvent(frame) {
 
 function apiErrorMessage(status, payload) {
   const detail = isObject(payload) ? payload.detail : undefined;
+  if (isObject(detail) && typeof detail.message === "string" && detail.message.trim()) {
+    return detail.message.trim();
+  }
   if (typeof detail === "string" && detail.trim()) {
     return detail;
   }
@@ -2204,12 +2428,18 @@ const api = {
       { timeoutMs: 90000 },
     ),
   importPlaylistUrlStream: (url, onEvent) => requestPlaylistImportStream(url, onEvent),
-  uploadPlaylistAudio: (filename, contentBase64) =>
+  playlistImportStatus: (importId) =>
+    request(`/playlist/imports/${encodeURIComponent(importId)}`),
+  uploadPlaylistAudio: (filename, file) =>
     request(
-      "/playlist/tracks/upload",
+      `/playlist/tracks/upload-stream?filename=${encodeURIComponent(filename)}`,
       {
         method: "POST",
-        body: JSON.stringify({ filename, content_base64: contentBase64 }),
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Upload-Size": String(file.size),
+        },
+        body: file,
       },
       { timeoutMs: 120000 },
     ),
@@ -2244,14 +2474,16 @@ const api = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
-  publishTicketPanel: (guildId, channelId) =>
+  publishTicketPanel: (guildId, channelId, idempotencyKey) =>
     request(`/guilds/${encodeURIComponent(guildId)}/ticket-panel`, {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({ channel_id: normalizeNullableString(channelId) }),
     }),
-  publishRolePanel: (guildId, channelId) =>
+  publishRolePanel: (guildId, channelId, idempotencyKey) =>
     request(`/guilds/${encodeURIComponent(guildId)}/role-panel`, {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({ channel_id: normalizeNullableString(channelId) }),
     }),
   logout: () => request("/auth/logout", { method: "POST" }),
@@ -2286,6 +2518,7 @@ function dashboardRedirectUrlForProduct(productId) {
 async function loadAccount() {
   const requestId = state.requestIds.account + 1;
   state.requestIds.account = requestId;
+  cancelGuildListRefresh();
   state.authChecking = true;
   state.loading = true;
   state.message = null;
@@ -2293,19 +2526,25 @@ async function loadAccount() {
   render();
 
   try {
-    const [me, guilds] = await Promise.all([api.me(), api.guilds()]);
+    // サーバー一覧の取得失敗はログイン失敗とは分け、一覧側で状態表示と再確認を出す。
+    const [meResult, guildsResult] = await Promise.allSettled([api.me(), api.guilds()]);
     if (requestId !== state.requestIds.account) {
       return;
     }
-    state.user = me;
+    if (meResult.status === "rejected") {
+      throw meResult.reason;
+    }
+    state.user = meResult.value;
+    if (state.activeProduct === "one" && state.playlistImportId) {
+      void restoreStoredPlaylistImport();
+    }
     state.authChecking = false;
-    state.guilds = guilds;
+    applyInitialUserGuilds(guildsResult);
     state.userActivity = normalizeUserActivity(null);
-    const currentGuild = guilds.find((guild) => guild.id === state.selectedGuildId);
-    state.selectedGuildId =
-      currentGuild?.bot_present && currentGuild.can_manage
-        ? state.selectedGuildId
-        : (guilds.find((guild) => guild.bot_present && guild.can_manage)?.id ?? null);
+    const currentGuild = state.guilds.find((guild) => guild.id === state.selectedGuildId);
+    state.selectedGuildId = oneGuildConfigurable(currentGuild)
+      ? state.selectedGuildId
+      : (state.guilds.find(oneGuildConfigurable)?.id ?? null);
     syncSupportGuildSelection();
     if (state.selectedGuildId) {
       void ensureDashboardAccessLogged("one", state.selectedGuildId);
@@ -2350,6 +2589,7 @@ async function loadGuardAccountContext(options = {}) {
 
   const requestId = state.requestIds.account + 1;
   state.requestIds.account = requestId;
+  cancelGuildListRefresh();
   state.authChecking = true;
   if (!options.silent) {
     state.loading = true;
@@ -2357,20 +2597,25 @@ async function loadGuardAccountContext(options = {}) {
   }
 
   try {
-    const [me, guilds] = await Promise.all([api.me(), api.guilds()]);
+    // サーバー一覧の取得失敗はログイン失敗とは分け、一覧側で状態表示と再確認を出す。
+    const [meResult, guildsResult] = await Promise.allSettled([api.me(), api.guilds()]);
     if (requestId !== state.requestIds.account) {
       return;
     }
-    state.user = me;
+    if (meResult.status === "rejected") {
+      throw meResult.reason;
+    }
+    state.user = meResult.value;
     state.authChecking = false;
-    state.guilds = Array.isArray(guilds) ? guilds : [];
+    applyInitialUserGuilds(guildsResult);
     const currentGuild = state.guilds.find((guild) => guild.id === state.selectedGuildId);
-    state.selectedGuildId =
-      currentGuild?.bot_present && currentGuild.can_manage
-        ? state.selectedGuildId
-        : (state.guilds.find((guild) => guild.bot_present && guild.can_manage)?.id ?? null);
+    state.selectedGuildId = oneGuildConfigurable(currentGuild)
+      ? state.selectedGuildId
+      : (state.guilds.find(oneGuildConfigurable)?.id ?? null);
     syncSupportGuildSelection();
     hydrateGuardVerificationForm();
+    hydrateGuardBotCheckForm();
+    hydrateGuardSecurityForm();
     hydrateGuardModerationForm();
   } catch (error) {
     if (requestId !== state.requestIds.account) {
@@ -2967,7 +3212,7 @@ async function addPlaylistUrl(url = state.playlistUrl.trim(), options = {}) {
     state.playlistImportProgress = normalizePlaylistImportProgress({
       ...state.playlistImportProgress,
       source: "url",
-      phase: "complete",
+      phase: result?.status === "partial" ? "partial" : "complete",
       total: completedTotal,
       processed: completedTotal ?? state.playlistImportProgress?.processed ?? 0,
       importedCount,
@@ -2990,6 +3235,29 @@ async function addPlaylistUrl(url = state.playlistUrl.trim(), options = {}) {
   } catch (error) {
     if (requestId === state.requestIds.playlistImport) {
       state.playlistError = error instanceof Error ? error.message : "URLの登録に失敗しました。";
+      const rawFailurePayload = error instanceof ApiError && isObject(error.payload) ? error.payload : null;
+      const failurePayload = isObject(rawFailurePayload?.detail) ? rawFailurePayload.detail : rawFailurePayload;
+      const partiallyImported = Number(failurePayload?.imported_count ?? 0);
+      if (Number.isFinite(partiallyImported) && partiallyImported > 0) {
+        const skippedCount = Number(failurePayload?.skipped_count ?? 0);
+        const total = Number(failurePayload?.total_count ?? failurePayload?.current ?? 0);
+        state.playlistMessage = `${Math.floor(partiallyImported)}曲は保存済みです。取り込みを完了できなかったため、同じURLを再試行できます。`;
+        state.playlistImportProgress = normalizePlaylistImportProgress({
+          ...state.playlistImportProgress,
+          source: "url",
+          phase: "failed",
+          total,
+          processed: Number(failurePayload?.current ?? total),
+          imported_count: partiallyImported,
+          skipped_count: Number.isFinite(skippedCount) ? skippedCount : 0,
+        });
+        try {
+          const latestPlaylist = await api.playlist();
+          if (requestId === state.requestIds.playlistImport) {
+            state.playlist = normalizePlaylist(latestPlaylist);
+          }
+        } catch {}
+      }
       state.playlistImportProgress = normalizePlaylistImportProgress({
         ...state.playlistImportProgress,
         source: "url",
@@ -3000,6 +3268,59 @@ async function addPlaylistUrl(url = state.playlistUrl.trim(), options = {}) {
     if (requestId === state.requestIds.playlistImport) {
       state.playlistSaving = false;
       render({ force: true });
+    }
+  }
+}
+
+async function restoreStoredPlaylistImport(attempt = 0) {
+  const importId = state.playlistImportId || readStoredPlaylistImportId();
+  if (!importId || !getAuthToken()) {
+    return;
+  }
+  try {
+    const result = await api.playlistImportStatus(importId);
+    if (state.playlistImportId && state.playlistImportId !== importId) {
+      return;
+    }
+    const running = result.status === "running";
+    const completed = result.status === "completed" || result.status === "partial";
+    state.playlistImportProgress = normalizePlaylistImportProgress({
+      source: "url",
+      phase: completed ? (result.status === "partial" ? "partial" : "complete")
+        : running ? result.phase : "failed",
+      total: result.total,
+      processed: result.current,
+      imported_count: result.imported_count,
+      skipped_count: result.skipped_count,
+      provider: result.provider,
+    });
+    if (completed) {
+      state.playlistError = null;
+      state.playlistMessage = `${result.provider}から${result.imported_count}曲を取り込みました。`
+        + (result.skipped_count > 0 ? ` ${result.skipped_count}曲は追加できませんでした。` : "");
+      try {
+        state.playlist = normalizePlaylist(await api.playlist());
+      } catch {}
+    } else if (!running) {
+      state.playlistError = result.error || "プレイリストの取り込みが中断されました。";
+      if (result.imported_count > 0) {
+        state.playlistMessage = `${result.imported_count}曲は保存済みです。プレイリストを再読み込みしました。`;
+        try {
+          state.playlist = normalizePlaylist(await api.playlist());
+        } catch {}
+      }
+    }
+    render({ force: true });
+    if (running && attempt < 30) {
+      window.clearTimeout(playlistImportRecoveryTimerId);
+      playlistImportRecoveryTimerId = window.setTimeout(
+        () => void restoreStoredPlaylistImport(attempt + 1),
+        1000,
+      );
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      clearPlaylistImportId(importId);
     }
   }
 }
@@ -3095,8 +3416,7 @@ async function uploadPlaylistFiles(files) {
       });
       render();
       try {
-        const contentBase64 = await readFileAsBase64(file);
-        const playlist = await api.uploadPlaylistAudio(file.name, contentBase64);
+        const playlist = await api.uploadPlaylistAudio(file.name, file);
         state.playlist = normalizePlaylist(playlist);
         uploadedCount += 1;
       } catch (error) {
@@ -3166,18 +3486,6 @@ async function deletePlaylistTrack(trackId) {
     state.playlistSaving = false;
     render();
   }
-}
-
-function readFileAsBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener("load", () => {
-      const value = String(reader.result ?? "");
-      resolve(value.includes(",") ? value.split(",").pop() : value);
-    });
-    reader.addEventListener("error", () => reject(new Error("ファイルを読み取れませんでした。")));
-    reader.readAsDataURL(file);
-  });
 }
 
 function isHttpUrl(value) {
@@ -3566,7 +3874,8 @@ function guardNetworkAvailable() {
 
 function apiErrorCode(status, payload) {
   if (isObject(payload)) {
-    const candidate = payload.error_code ?? payload.code ?? payload.error;
+    const detail = isObject(payload.detail) ? payload.detail : undefined;
+    const candidate = payload.error_code ?? detail?.error_code ?? payload.code ?? payload.error;
     if (typeof candidate === "string" && candidate.trim()) {
       return candidate.trim().toUpperCase().replace(/[^A-Z0-9_.-]+/g, "_").slice(0, 80);
     }
@@ -3807,6 +4116,7 @@ function normalizeFeatureSettings(featureSettings) {
     ...featureSettings,
     operator_notices: normalizeOperatorNoticeSettings(featureSettings?.operator_notices),
     welcome_message: normalizeWelcomeMessageSettings(featureSettings?.welcome_message),
+    leave_message: normalizeWelcomeMessageSettings(featureSettings?.leave_message),
     global_chat_channel_id: normalizeNullableString(featureSettings?.global_chat_channel_id) ?? "",
     sticky_messages: Array.isArray(featureSettings?.sticky_messages)
       ? featureSettings.sticky_messages
@@ -4127,6 +4437,7 @@ function comparableFeatureSettings(featureSettings) {
   return {
     operator_notices: normalizeOperatorNoticeSettings(featureSettings.operator_notices),
     welcome_message: comparableWelcomeMessageSettings(featureSettings.welcome_message),
+    leave_message: comparableWelcomeMessageSettings(featureSettings.leave_message),
     global_chat_channel_id: normalizeNullableString(featureSettings.global_chat_channel_id),
     sticky_messages: (featureSettings.sticky_messages ?? []).map((rule) => ({
       channel_id: rule.channel_id,
@@ -4284,6 +4595,27 @@ function guardInvitationFormFromSettings(guildId) {
   });
 }
 
+function guardBotCheckFormFromSettings(guildId) {
+  const resolvedGuildId = String(guildId ?? "");
+  const settings = state.guard.botCheckSettings.find((item) => item.guild_id === resolvedGuildId);
+  return normalizeGuardBotCheckForm({
+    guild_id: resolvedGuildId,
+    enabled: settings?.enabled ?? false,
+    required_approvals: settings?.required_approvals ?? 1,
+  });
+}
+
+function guardSecurityFormFromSettings(guildId) {
+  const resolvedGuildId = String(guildId ?? "");
+  const settings = Array.isArray(state.guard.securitySettings)
+    ? state.guard.securitySettings.find((item) => item.guild_id === resolvedGuildId)
+    : null;
+  return normalizeGuardSecurityForm({
+    ...(settings ?? defaultGuardSecurityForm(resolvedGuildId)),
+    guild_id: resolvedGuildId,
+  });
+}
+
 function guardOperatorNoticesFormFromSettings(guildId) {
   const resolvedGuildId = String(guildId ?? "");
   const settings = state.guard.operatorNoticesSettings.find((item) => item.guild_id === resolvedGuildId);
@@ -4344,6 +4676,20 @@ function rememberSavedGuardInvitationForm(form) {
   state.dirtyViews.guardInvitation = false;
 }
 
+function rememberSavedGuardBotCheckForm(form) {
+  const normalized = normalizeGuardBotCheckForm(form);
+  state.guard.botCheckForm = cloneState(normalized);
+  state.guard.savedBotCheckForm = cloneState(normalized);
+  state.dirtyViews.guardBotCheck = false;
+}
+
+function rememberSavedGuardSecurityForm(form) {
+  const normalized = normalizeGuardSecurityForm(form);
+  state.guard.securityForm = cloneState(normalized);
+  state.guard.savedSecurityForm = cloneState(normalized);
+  state.dirtyViews.guardSecurity = false;
+}
+
 function rememberSavedGuardOperatorNoticesForm(form) {
   const normalized = normalizeGuardOperatorNoticesForm(form);
   state.guard.operatorNoticesForm = cloneState(normalized);
@@ -4386,6 +4732,14 @@ function comparableGuardInvitationForm(form) {
   return normalizeGuardInvitationForm(form);
 }
 
+function comparableGuardBotCheckForm(form) {
+  return form ? normalizeGuardBotCheckForm(form) : null;
+}
+
+function comparableGuardSecurityForm(form) {
+  return form ? normalizeGuardSecurityForm(form) : null;
+}
+
 function comparableGuardOperatorNoticesForm(form) {
   if (!form) {
     return null;
@@ -4409,6 +4763,14 @@ function updateDirtyState(view) {
     state.dirtyViews.guardInvitation =
       JSON.stringify(comparableGuardInvitationForm(state.guard.invitationForm)) !==
       JSON.stringify(comparableGuardInvitationForm(state.guard.savedInvitationForm));
+  } else if (view === "guardBotCheck") {
+    state.dirtyViews.guardBotCheck =
+      JSON.stringify(comparableGuardBotCheckForm(state.guard.botCheckForm)) !==
+      JSON.stringify(comparableGuardBotCheckForm(state.guard.savedBotCheckForm));
+  } else if (view === "guardSecurity") {
+    state.dirtyViews.guardSecurity =
+      JSON.stringify(comparableGuardSecurityForm(state.guard.securityForm)) !==
+      JSON.stringify(comparableGuardSecurityForm(state.guard.savedSecurityForm));
   } else if (view === "guardOperatorNotices") {
     state.dirtyViews.guardOperatorNotices =
       JSON.stringify(comparableGuardOperatorNoticesForm(state.guard.operatorNoticesForm)) !==
@@ -4460,6 +4822,12 @@ function activeGuardDirtyView() {
   if (featureId === "invitation") {
     return "guardInvitation";
   }
+  if (featureId === "bot-check") {
+    return "guardBotCheck";
+  }
+  if (featureId === "security") {
+    return "guardSecurity";
+  }
   if (featureId === "operator-notices") {
     return "guardOperatorNotices";
   }
@@ -4477,12 +4845,14 @@ function syncDirtyControls() {
     const view = button instanceof HTMLElement ? button.dataset.saveView : "";
     button.classList.toggle("save-button--dirty", isViewDirty(view));
   });
+  syncNextStepsEditingState();
 }
 
 async function savePatch(patch, applyUpdatedSettings = rememberSavedSettings) {
   if (!state.selectedGuildId) {
     return false;
   }
+  const guildId = state.selectedGuildId;
   const requestId = state.requestIds.save + 1;
   state.requestIds.save = requestId;
   state.saving = true;
@@ -4492,16 +4862,33 @@ async function savePatch(patch, applyUpdatedSettings = rememberSavedSettings) {
 
   let saved = false;
   try {
-    const updated = await api.updateSettings(state.selectedGuildId, patch);
-    if (requestId === state.requestIds.save) {
+    const updated = await api.updateSettings(guildId, patch);
+    if (requestId === state.requestIds.save && state.selectedGuildId === guildId) {
       applyUpdatedSettings(updated);
-      invalidateAuditLogs("one", state.selectedGuildId);
+      invalidateAuditLogs("one", guildId);
       clearPendingNavigation();
       state.operationNotice = { tone: "success", title: "✅ 保存しました", message: "設定がBotへ反映されました。" };
       saved = true;
     }
   } catch (error) {
-    if (requestId === state.requestIds.save) {
+    const detail = error?.payload?.detail;
+    if (
+      requestId === state.requestIds.save
+      && state.selectedGuildId === guildId
+      && detail?.error_code === "SETTINGS_UPDATE_INCOMPLETE"
+      && detail.persistence_status === "committed"
+      && isObject(detail.settings)
+    ) {
+      state.settings = normalizeDashboardSettings(detail.settings);
+      state.savedSettings = cloneState(state.settings);
+      state.dirtyViews.tts = true;
+      state.operationNotice = {
+        tone: "warning",
+        title: "設定は保存済みですが一部処理に失敗しました",
+        message: `${detail.message || "再読み込み後に保存を再試行してください。"}${detail.diagnostic_id ? `（診断ID: ${detail.diagnostic_id}）` : ""}`,
+      };
+      state.message = null;
+    } else if (requestId === state.requestIds.save && state.selectedGuildId === guildId) {
       state.message = error instanceof Error ? error.message : "保存に失敗しました。";
     }
   } finally {
@@ -4558,6 +4945,7 @@ async function saveFeatureSettings() {
   }
   const requestId = state.requestIds.save + 1;
   state.requestIds.save = requestId;
+  const guildId = state.selectedGuildId;
   state.saving = true;
   state.message = null;
   state.operationNotice = null;
@@ -4565,19 +4953,32 @@ async function saveFeatureSettings() {
 
   let saved = false;
   try {
-    const updated = await api.updateFeatureSettings(state.selectedGuildId, buildFeatureSettingsPatch());
-    if (requestId === state.requestIds.save) {
+    const updated = await api.updateFeatureSettings(guildId, buildFeatureSettingsPatch());
+    if (requestId === state.requestIds.save && state.selectedGuildId === guildId) {
       rememberSavedFeatureSettings(updated);
-      invalidateAuditLogs("one", state.selectedGuildId);
+      invalidateAuditLogs("one", guildId);
       clearPendingNavigation();
       state.operationNotice = { tone: "success", title: "✅ 保存しました", message: "サーバー機能の設定を反映しました。" };
       saved = true;
       if (state.selectedGuildId && ["bump-rank", "server-rank"].includes(activeSettingsPage().id)) {
-        void loadGuildRankings(state.selectedGuildId, { silent: true });
+        void loadGuildRankings(guildId, { silent: true });
       }
     }
   } catch (error) {
-    if (requestId === state.requestIds.save) {
+    const detail = error?.payload?.detail;
+    if (requestId === state.requestIds.save && state.selectedGuildId === guildId
+        && detail?.error_code === "SETTINGS_UPDATE_INCOMPLETE") {
+      if (isObject(detail.settings)) {
+        state.savedFeatureSettings = normalizeFeatureSettings(detail.settings);
+      }
+      state.dirtyViews.features = true;
+      state.operationNotice = {
+        tone: "warning",
+        title: "保存状態の確認が必要です",
+        message: `${detail.message || "設定を再読み込みしてから保存を再試行してください。"}${detail.diagnostic_id ? `（診断ID: ${detail.diagnostic_id}）` : ""}`,
+      };
+      state.message = null;
+    } else if (requestId === state.requestIds.save && state.selectedGuildId === guildId) {
       state.message = error instanceof Error ? error.message : "保存に失敗しました。";
     }
   } finally {
@@ -4587,6 +4988,40 @@ async function saveFeatureSettings() {
     }
   }
   return saved;
+}
+
+function getPanelPublishIdempotencyKey(panelKind, guildId, config) {
+  const storageKey = `discat-panel-publish:${panelKind}:${guildId}`;
+  const fingerprint = JSON.stringify(config);
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(storageKey) ?? "null");
+    if (saved?.fingerprint === fingerprint && typeof saved.key === "string" && saved.key) {
+      return saved.key;
+    }
+  } catch {
+    // Storage can be unavailable in restricted browser contexts; this request
+    // still gets a unique key and Discord enforces it for transport retries.
+  }
+  const key = (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    .replaceAll("-", "");
+  try {
+    window.sessionStorage.setItem(storageKey, JSON.stringify({ fingerprint, key }));
+  } catch {
+    // The key remains valid for this request even when it cannot be persisted.
+  }
+  return key;
+}
+
+function clearPanelPublishIdempotencyKey(panelKind, guildId, key) {
+  const storageKey = `discat-panel-publish:${panelKind}:${guildId}`;
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(storageKey) ?? "null");
+    if (saved?.key === key) {
+      window.sessionStorage.removeItem(storageKey);
+    }
+  } catch {
+    // Nothing else to clean up when session storage is unavailable.
+  }
 }
 
 async function publishTicketPanel() {
@@ -4610,22 +5045,38 @@ async function publishTicketPanel() {
 
   const requestId = state.requestIds.ticketPanel + 1;
   state.requestIds.ticketPanel = requestId;
+  const guildId = state.selectedGuildId;
+  const idempotencyKey = getPanelPublishIdempotencyKey("ticket", guildId, {
+    channel_id: ticketSettings.panel_channel_id,
+    category_id: ticketSettings.category_id,
+    staff_role_id: ticketSettings.staff_role_id,
+    log_channel_id: ticketSettings.log_channel_id,
+    panel_title: ticketSettings.panel_title,
+    panel_description: ticketSettings.panel_description,
+    creator_can_close: ticketSettings.creator_can_close,
+    staff_call_cooldown_seconds: ticketSettings.staff_call_cooldown_seconds,
+  });
   state.ticketPanelPublishing = true;
   state.message = null;
   state.operationNotice = null;
   render();
 
   try {
-    const result = await api.publishTicketPanel(state.selectedGuildId, ticketSettings.panel_channel_id);
-    if (requestId !== state.requestIds.ticketPanel) {
+    const result = await api.publishTicketPanel(
+      guildId,
+      ticketSettings.panel_channel_id,
+      idempotencyKey,
+    );
+    if (requestId !== state.requestIds.ticketPanel || state.selectedGuildId !== guildId) {
       return false;
     }
-    const refreshed = await api.featureSettings(state.selectedGuildId);
-    if (requestId !== state.requestIds.ticketPanel) {
+    const refreshed = await api.featureSettings(guildId);
+    if (requestId !== state.requestIds.ticketPanel || state.selectedGuildId !== guildId) {
       return false;
     }
     rememberSavedFeatureSettings(refreshed);
-    invalidateAuditLogs("one", state.selectedGuildId);
+    clearPanelPublishIdempotencyKey("ticket", guildId, idempotencyKey);
+    invalidateAuditLogs("one", guildId);
     state.operationNotice = {
       tone: "success",
       title: "📨 送信しました",
@@ -4635,7 +5086,7 @@ async function publishTicketPanel() {
     };
     return true;
   } catch (error) {
-    if (requestId === state.requestIds.ticketPanel) {
+    if (requestId === state.requestIds.ticketPanel && state.selectedGuildId === guildId) {
       state.message = error instanceof Error ? error.message : "チケットパネルの送信に失敗しました。";
     }
     return false;
@@ -4673,22 +5124,36 @@ async function publishRolePanel() {
 
   const requestId = state.requestIds.rolePanel + 1;
   state.requestIds.rolePanel = requestId;
+  const guildId = state.selectedGuildId;
+  const idempotencyKey = getPanelPublishIdempotencyKey("role", guildId, {
+    channel_id: rolePanel.channel_id,
+    theme: rolePanel.theme,
+    options: rolePanel.options.map((option) => ({
+      emoji: option.emoji,
+      role_id: option.role_id,
+    })),
+  });
   state.rolePanelPublishing = true;
   state.message = null;
   state.operationNotice = null;
   render();
 
   try {
-    const result = await api.publishRolePanel(state.selectedGuildId, rolePanel.channel_id);
-    if (requestId !== state.requestIds.rolePanel) {
+    const result = await api.publishRolePanel(
+      guildId,
+      rolePanel.channel_id,
+      idempotencyKey,
+    );
+    if (requestId !== state.requestIds.rolePanel || state.selectedGuildId !== guildId) {
       return false;
     }
-    const refreshed = await api.featureSettings(state.selectedGuildId);
-    if (requestId !== state.requestIds.rolePanel) {
+    const refreshed = await api.featureSettings(guildId);
+    if (requestId !== state.requestIds.rolePanel || state.selectedGuildId !== guildId) {
       return false;
     }
     rememberSavedFeatureSettings(refreshed);
-    invalidateAuditLogs("one", state.selectedGuildId);
+    clearPanelPublishIdempotencyKey("role", guildId, idempotencyKey);
+    invalidateAuditLogs("one", guildId);
     state.operationNotice = {
       tone: "success",
       title: "✅ ロールパネルを送信しました",
@@ -4698,7 +5163,7 @@ async function publishRolePanel() {
     };
     return true;
   } catch (error) {
-    if (requestId === state.requestIds.rolePanel) {
+    if (requestId === state.requestIds.rolePanel && state.selectedGuildId === guildId) {
       state.message = error instanceof Error ? error.message : "ロールパネルの送信に失敗しました。";
     }
     return false;
@@ -4719,6 +5184,9 @@ function buildFeatureSettingsPatch() {
     return {
       welcome_message: buildWelcomeMessagePatch(state.featureSettings.welcome_message),
     };
+  }
+  if (pageId === "leave-message") {
+    return { leave_message: buildWelcomeMessagePatch(state.featureSettings.leave_message) };
   }
   if (pageId === "global-chat") {
     return {
@@ -4778,6 +5246,9 @@ function buildWelcomeMessagePatch(settings) {
 
 function buildVcNotificationPatch(settings) {
   const normalized = normalizeVcNotificationSettings(settings);
+  if (!normalized.notification_channel_id) {
+    return null;
+  }
   const hasAnyValue = Boolean(
     normalized.reaction_channel_id
       || normalized.notification_channel_id
@@ -5165,11 +5636,15 @@ function resetGuardAuthenticatedState() {
   };
   state.guard.mutationGeneration = 0;
   state.guard.hasLoadedApiSettings = false;
+  state.guard.nextStepsSettingsComplete = false;
   state.guard.loadedAt = null;
   state.guard.auditGuildId = "";
   state.guard.source = "auth-required";
   state.guard.status = normalizeGuardStatus(null);
   state.guard.verificationSettings = [];
+  state.guard.botCheckSettings = [];
+  state.guard.securitySettings = [];
+  state.guard.securityAvailable = true;
   state.guard.moderationSettings = [];
   state.guard.moderationCatalog = normalizeGuardModerationCatalog(null);
   state.guard.loggingSettings = [];
@@ -5187,6 +5662,8 @@ function resetGuardAuthenticatedState() {
   state.guard.moderationSaving = false;
   state.guard.loggingSaving = false;
   state.guard.riskSaving = false;
+  state.guard.botCheckSaving = false;
+  state.guard.securitySaving = false;
   state.guard.verificationMessage = null;
   state.guard.invitationMessage = null;
   state.guard.operatorNoticesMessage = null;
@@ -5213,6 +5690,10 @@ function resetGuardAuthenticatedState() {
   state.guard.loggingError = null;
   state.guard.riskMessage = null;
   state.guard.riskError = null;
+  state.guard.botCheckMessage = null;
+  state.guard.botCheckError = null;
+  state.guard.securityMessage = null;
+  state.guard.securityError = null;
   state.guard.adminMessage = null;
   state.guard.adminError = null;
   state.guard.adminInviteRunning = null;
@@ -5223,7 +5704,10 @@ function resetGuardAuthenticatedState() {
   state.guard.savedModerationForm = null;
   state.guard.savedLoggingForm = null;
   state.guard.savedRiskForm = null;
+  state.guard.savedBotCheckForm = null;
+  state.guard.savedSecurityForm = null;
   state.guard.pendingFeatureId = null;
+  state.guard.pendingFeatureGuildId = null;
   state.guard.pendingGuildId = null;
   state.guard.verificationForm = {
     guild_id: "",
@@ -5235,6 +5719,8 @@ function resetGuardAuthenticatedState() {
     duplicate_action: "notify",
     restricted_guild_check_enabled: true,
   };
+  state.guard.botCheckForm = { guild_id: "", enabled: false, required_approvals: 1 };
+  state.guard.securityForm = defaultGuardSecurityForm("");
   state.guard.invitationForm = { guild_id: "", enabled: false, dm_warning_enabled: true };
   state.guard.operatorNoticesForm = { guild_id: "", enabled: true, channel_id: null };
   state.guard.moderationForm = { guild_id: "", features: {} };
@@ -5255,6 +5741,8 @@ function resetGuardAuthenticatedState() {
   state.dirtyViews.guardModeration = false;
   state.dirtyViews.guardLogging = false;
   state.dirtyViews.guardRisk = false;
+  state.dirtyViews.guardBotCheck = false;
+  state.dirtyViews.guardSecurity = false;
   resetAuditLogs("guard");
 }
 
@@ -5271,6 +5759,7 @@ function resetSessionState() {
   state.requestIds.activity += 1;
   state.requestIds.rankings += 1;
   state.requestIds.guildOptions += 1;
+  state.requestIds.guildList += 1;
   state.requestIds.ticketPanel += 1;
   state.requestIds.rolePanel += 1;
   state.security.requestId += 1;
@@ -5285,6 +5774,7 @@ function resetSessionState() {
   state.loading = false;
   state.user = null;
   state.guilds = [];
+  state.guildList = createGuildListState();
   state.selectedGuildId = null;
   state.guildDataGuildId = null;
   state.guildDataRequestGuildId = null;
@@ -5345,8 +5835,7 @@ function selectedGuild() {
 }
 
 function selectedGuildCanConfigure() {
-  const guild = selectedGuild();
-  return Boolean(guild?.bot_present && guild.can_manage);
+  return oneGuildConfigurable(selectedGuild());
 }
 
 function normalizeSupportProduct(value) {
@@ -5369,7 +5858,7 @@ function supportEligibleGuilds(product = state.support.product) {
     return guardConfigurableGuilds();
   }
   if (normalizedProduct === "one") {
-    return state.guilds.filter((guild) => guild.bot_present && guild.can_manage);
+    return state.guilds.filter(oneGuildConfigurable);
   }
   return [];
 }
@@ -5523,6 +6012,7 @@ function render(options = {}) {
       ${statusOnly ? "" : renderSupportInquiryDialog()}
       ${statusOnly ? "" : renderStatusToasts()}
       ${statusOnly ? "" : renderUnsavedChangesPrompt()}
+      ${renderMobileTabbar()}
     </div>
   `;
   updateDocumentForProduct(authPresentation);
@@ -5666,7 +6156,7 @@ function renderComboBoxShell(select) {
         ${icon("chevronDown")}
       </button>
     </div>
-    <div class="combobox__menu" id="${listId}" role="listbox" data-combobox-menu>
+    <div class="combobox__menu" id="${listId}" popover="manual" role="listbox" data-combobox-menu>
       ${renderComboBoxOptions(select)}
       <div class="combobox__empty" data-combobox-empty hidden>一致する候補がありません</div>
     </div>
@@ -5750,16 +6240,32 @@ function openComboBox(combo) {
   }
   closeAllComboBoxes(combo);
   combo.classList.add("combobox--open");
+  const menu = combo.querySelector("[data-combobox-menu]");
+  if (menu instanceof HTMLElement && typeof menu.showPopover === "function" && !menu.matches(":popover-open")) {
+    menu.showPopover();
+  }
   const input = combo.querySelector("[data-combobox-input]");
   if (input instanceof HTMLInputElement) {
     input.setAttribute("aria-expanded", "true");
   }
   filterComboBoxOptions(combo, "");
+  updateComboBoxMenuPosition(combo);
 }
 
 function closeComboBox(combo) {
   if (!combo.classList.contains("combobox--open")) {
     return;
+  }
+  const menu = combo.querySelector("[data-combobox-menu]");
+  if (menu instanceof HTMLElement) {
+    if (typeof menu.hidePopover === "function" && menu.matches(":popover-open")) {
+      menu.hidePopover();
+    }
+    menu.style.removeProperty("top");
+    menu.style.removeProperty("left");
+    menu.style.removeProperty("width");
+    menu.style.removeProperty("max-height");
+    menu.removeAttribute("data-placement");
   }
   combo.classList.remove("combobox--open");
   const input = combo.querySelector("[data-combobox-input]");
@@ -5777,6 +6283,52 @@ function closeAllComboBoxes(except = null) {
       closeComboBox(combo);
     }
   });
+}
+
+function handleComboBoxViewportChange() {
+  root.querySelectorAll("[data-combobox].combobox--open").forEach(updateComboBoxMenuPosition);
+}
+
+function updateComboBoxMenuPosition(combo) {
+  const control = combo.querySelector("[data-combobox-control]");
+  const menu = combo.querySelector("[data-combobox-menu]");
+  if (!(control instanceof HTMLElement) || !(menu instanceof HTMLElement) || !combo.classList.contains("combobox--open")) {
+    return;
+  }
+
+  const controlRect = control.getBoundingClientRect();
+  const visualViewport = window.visualViewport;
+  const viewportLeft = visualViewport?.offsetLeft ?? 0;
+  const viewportTop = visualViewport?.offsetTop ?? 0;
+  const viewportWidth = visualViewport?.width ?? window.innerWidth;
+  const viewportHeight = visualViewport?.height ?? window.innerHeight;
+  const viewportRight = viewportLeft + viewportWidth;
+  const viewportBottom = viewportTop + viewportHeight;
+  const edge = 8;
+  const gap = 6;
+  const belowSpace = Math.max(0, viewportBottom - edge - controlRect.bottom - gap);
+  const aboveSpace = Math.max(0, controlRect.top - gap - viewportTop - edge);
+  const desiredHeight = Math.min(menu.scrollHeight, 280);
+  const placeAbove = belowSpace < desiredHeight && aboveSpace > belowSpace;
+  const availableHeight = placeAbove ? aboveSpace : belowSpace;
+  const maxHeight = Math.max(40, Math.min(280, availableHeight));
+  const renderedHeight = Math.min(desiredHeight, maxHeight);
+
+  menu.dataset.placement = placeAbove ? "top" : "bottom";
+  menu.style.maxHeight = `${maxHeight}px`;
+  if (!menu.matches(":popover-open")) {
+    return;
+  }
+
+  const menuWidth = Math.min(controlRect.width, Math.max(0, viewportWidth - edge * 2));
+  const left = Math.min(Math.max(controlRect.left, viewportLeft + edge), viewportRight - edge - menuWidth);
+  const idealTop = placeAbove
+    ? controlRect.top - gap - renderedHeight
+    : controlRect.bottom + gap;
+  const top = Math.min(Math.max(idealTop, viewportTop + edge), viewportBottom - edge - renderedHeight);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.style.width = `${menuWidth}px`;
 }
 
 function handleComboBoxClick(target) {
@@ -5980,28 +6532,15 @@ function renderTopbar() {
           <p>${escapeHtml(product.subtitle)}</p>
         </div>
       </div>
-      <nav class="topbar__actions" aria-label="Dashboard actions">
-        ${renderProductSwitcher()}
+      ${renderProductSwitcher()}
+      <nav class="topbar__actions" aria-label="ヘルプとアカウント">
         ${
           authenticated
             ? `
-              <button class="icon-button icon-button--primary support-launch-button" type="button" data-action="open-support-inquiry">
-                ${icon("message")}<span>問い合わせ</span>
+              <button class="icon-button icon-button--ghost support-launch-button" type="button" data-action="open-support-inquiry">
+                ${icon("message")}<span>お問い合わせ</span>
               </button>
-              <a class="icon-button icon-button--ghost" href="${SUPPORT_SERVER_URL}" target="_blank" rel="noreferrer">
-                ${icon("external")}<span>サポートサーバー</span>
-              </a>
-              <div class="user-chip">
-                ${
-                  state.user.avatar_url
-                    ? `<img src="${escapeAttribute(state.user.avatar_url)}" alt="" />`
-                    : icon("user")
-                }
-                <span>${escapeHtml(state.user.username)}</span>
-              </div>
-              <button class="icon-button icon-button--ghost" type="button" data-action="logout">
-                ${icon("logout")}<span>ログアウト</span>
-              </button>
+              ${renderAccountMenu()}
             `
             : guardProduct
             ? `
@@ -6033,17 +6572,84 @@ function renderProductSwitcher() {
     return "";
   }
   return `
-    <div class="product-switcher" role="tablist" aria-label="Discat dashboard switch">
+    <div class="product-switcher" role="tablist" aria-label="表示するページ">
       <button class="product-switcher__item ${userActive ? "product-switcher__item--active" : ""}" type="button" role="tab" aria-selected="${userActive}" data-action="switch-user-page">
-        <span>ユーザーページ</span>
+        ${renderProductSwitcherBadge(null)}<span>マイページ</span>
       </button>
       ${Object.values(PRODUCT_META).map((product) => `
         <button class="product-switcher__item ${isProductTopNavActive(product.id) ? "product-switcher__item--active" : ""}" type="button" role="tab" aria-selected="${isProductTopNavActive(product.id)}" data-action="switch-product" data-product="${product.id}">
-          <span>${escapeHtml(product.shortLabel)}</span>
+          ${renderProductSwitcherBadge(product)}<span>${escapeHtml(product.shortLabel)}</span>
         </button>
       `).join("")}
     </div>
   `;
+}
+
+function renderProductSwitcherBadge(product) {
+  if (product) {
+    return `<span class="product-switcher__badge" aria-hidden="true"><img src="${escapeAttribute(product.iconUrl)}" alt="" /></span>`;
+  }
+  const avatarUrl = state.user?.avatar_url;
+  return `<span class="product-switcher__badge" aria-hidden="true">${avatarUrl ? `<img src="${escapeAttribute(avatarUrl)}" alt="" />` : icon("user")}</span>`;
+}
+
+// スマホ用の下部タブ。上部の切り替えと同じ data-action を使い、親指で押せる位置に置く。
+function renderMobileTabbar() {
+  if (!state.user || !getAuthToken()) {
+    return "";
+  }
+  const userActive = isUserPageTopNavActive();
+  return `
+    <nav class="mobile-tabbar" aria-label="表示するページ">
+      <button class="mobile-tabbar__item ${userActive ? "mobile-tabbar__item--active" : ""}" type="button" data-action="switch-user-page" ${userActive ? 'aria-current="page"' : ""}>
+        ${renderProductSwitcherBadge(null)}<span>マイページ</span>
+      </button>
+      ${Object.values(PRODUCT_META).map((product) => {
+        const active = isProductTopNavActive(product.id);
+        return `
+          <button class="mobile-tabbar__item ${active ? "mobile-tabbar__item--active" : ""}" type="button" data-action="switch-product" data-product="${product.id}" ${active ? 'aria-current="page"' : ""}>
+            ${renderProductSwitcherBadge(product)}<span>${escapeHtml(product.shortLabel)}</span>
+          </button>
+        `;
+      }).join("")}
+    </nav>
+  `;
+}
+
+function renderAccountMenu() {
+  const user = state.user ?? {};
+  const avatar = user.avatar_url
+    ? `<img src="${escapeAttribute(user.avatar_url)}" alt="" />`
+    : icon("user");
+  return `
+    <details class="account-menu" data-account-menu>
+      <summary aria-label="${escapeAttribute(`${user.username ?? "アカウント"}のメニュー`)}">
+        <span class="account-menu__avatar" aria-hidden="true">${avatar}</span>
+        <span class="account-menu__name">${escapeHtml(user.username ?? "")}</span>
+        ${icon("chevronDown")}
+      </summary>
+      <div class="account-menu__panel">
+        <div class="account-menu__who">
+          <small>ログイン中</small>
+          <strong>${escapeHtml(user.username ?? "")}</strong>
+        </div>
+        <a class="account-menu__item" href="${SUPPORT_SERVER_URL}" target="_blank" rel="noreferrer">
+          ${icon("external")}<span>サポートサーバーを開く</span>
+        </a>
+        <button class="account-menu__item account-menu__item--danger" type="button" data-action="logout">
+          ${icon("logout")}<span>ログアウト</span>
+        </button>
+      </div>
+    </details>
+  `;
+}
+
+function closeAccountMenus(except = null) {
+  root.querySelectorAll("details[data-account-menu][open]").forEach((menu) => {
+    if (menu !== except) {
+      menu.removeAttribute("open");
+    }
+  });
 }
 
 function isUserPageTopNavActive() {
@@ -6115,7 +6721,6 @@ function renderLoginPanel() {
   return `
     <section class="login-panel guest-portal" data-login-product="${guardProduct ? "guard" : "one"}" aria-labelledby="guest-portal-title">
       <div class="login-panel__copy">
-        <span class="guest-portal__eyebrow">✦ DISCAT CONTROL CENTER</span>
         <h2 id="guest-portal-title">${escapeHtml(title)}</h2>
         <p id="guest-portal-description">${escapeHtml(copy)}</p>
         <div class="guest-product-chooser" role="group" aria-label="ログイン先を選択">
@@ -6144,11 +6749,9 @@ function renderLoginPanel() {
       <div class="login-panel__mascot login-panel__mascot--duo" aria-label="Discat OneとDiscat Guardのマスコット">
         <figure class="guest-mascot guest-mascot--one ${guardProduct ? "" : "guest-mascot--active"}">
           <img src="${escapeAttribute(MASCOT_URL)}" alt="Discat One マスコット" />
-          <figcaption>CREATE · CONNECT</figcaption>
         </figure>
         <figure class="guest-mascot guest-mascot--guard ${guardProduct ? "guest-mascot--active" : ""}">
           <img src="${escapeAttribute(GUARD_MASCOT_URL)}" alt="Discat Guard マスコット" />
-          <figcaption>PROTECT · OBSERVE</figcaption>
         </figure>
       </div>
     </section>
@@ -6205,7 +6808,7 @@ function renderConnectionLoadingLayer(startOpacity = null) {
   }
   const guardProduct = connectionLoadingUi.product === "guard";
   const checkingSession = connectionLoadingUi.reason === "session";
-  const productLabel = guardProduct ? "DISCAT GUARD" : "DISCAT ONE";
+  const productLabel = guardProduct ? "Discat Guard" : "Discat One";
   const title = guardProduct
     ? checkingSession
       ? "ログイン情報を確かめています"
@@ -6367,11 +6970,11 @@ function currentLoginBlocked() {
   return state.activeProduct === "guard" ? guardLoginBlocked() : loginBlocked();
 }
 
-function renderWorkspaceTitle(eyebrow, title, description, steps = []) {
+function renderWorkspaceTitle(eyebrow, title, description, steps = [], eyebrowIcon = "") {
   return `
     <div class="workspace__title">
       <div class="workspace__title-copy">
-        <span class="workspace__eyebrow">${escapeHtml(eyebrow)}</span>
+        <span class="workspace__eyebrow">${eyebrowIcon ? icon(eyebrowIcon) : ""}${escapeHtml(eyebrow)}</span>
         <h2>${escapeHtml(title)}</h2>
         ${description ? `<p>${escapeHtml(description)}</p>` : ""}
       </div>
@@ -6415,6 +7018,9 @@ function guardWorkspaceSteps(feature) {
   if (feature.id === "moderation") {
     return ["サーバーを選ぶ", "検知条件を選ぶ", "変更を保存"];
   }
+  if (feature.id === "security") {
+    return ["サーバーを選ぶ", "プリセットまたは各項目を設定", "変更を保存"];
+  }
   return ["サーバーを選ぶ", `${feature.label}を設定`, "変更を保存"];
 }
 
@@ -6436,13 +7042,14 @@ function renderDashboard() {
       <div class="dashboard-grid dashboard-grid--user">
         <div class="workspace workspace--user">
           <div class="workspace-main workspace-main--user">
-            ${renderWorkspaceTitle(page.eyebrow, pageTitle, page.help, oneWorkspaceSteps(page, view))}
+            ${renderWorkspaceTitle(page.eyebrow, pageTitle, page.help, oneWorkspaceSteps(page, view), "user")}
             ${renderWorkspaceContent()}
           </div>
         </div>
       </div>
     `;
   }
+  const serverLabel = view === "host" ? page.eyebrow : canConfigure ? guild?.name ?? "" : "サーバー未選択";
   return `
     <div class="dashboard-grid">
       ${renderGuildList()}
@@ -6450,13 +7057,541 @@ function renderDashboard() {
         <div class="workspace-layout">
           ${renderFunctionSidebar()}
           <div class="workspace-main">
-            ${renderWorkspaceTitle(page.eyebrow, pageTitle, page.help, oneWorkspaceSteps(page, view))}
+            ${renderWorkspaceTitle(serverLabel, page.label, page.help, oneWorkspaceSteps(page, view), view === "host" ? "settings" : "server")}
+            ${renderNextStepsPanel("one")}
             ${renderWorkspaceContent()}
           </div>
         </div>
       </div>
     </div>
   `;
+}
+
+// 「次にできること」: APIから取得済みの保存状態だけを使い、選択中サーバーで次に設定できる項目を理由付きで示す。
+// 未接続・読み込み中・エラー・未取得・対象サーバー不一致では結論を出さず、その状態を表示する。
+function renderNextStepsPanel(product) {
+  const model = product === "guard" ? guardNextStepsModel() : oneNextStepsModel();
+  if (!model) {
+    return "";
+  }
+  const open = state.nextSteps.open !== false;
+  const ready = model.status === "ready";
+  const actionable = ready ? sortNextStepItems(model.items.filter(nextStepIsActionable), model.currentId) : [];
+  const done = ready ? model.items.filter((item) => item.status === "done") : [];
+  const unknown = ready ? model.items.filter((item) => item.status === "unknown") : [];
+  const classes = ["next-steps", `next-steps--${product}`];
+  if (!open) {
+    classes.push("next-steps--collapsed");
+  }
+  if (ready && hasUnsavedChanges()) {
+    classes.push("next-steps--editing");
+  }
+  const countClass = !ready
+    ? "next-steps__count--pending"
+    : actionable.length === 0
+      ? "next-steps__count--clear"
+      : "";
+  return `
+    <section class="${classes.join(" ")}" aria-labelledby="next-steps-title" data-next-steps>
+      <div class="next-steps__header">
+        <div class="next-steps__heading">
+          ${icon("info")}
+          <h2 id="next-steps-title">次にできること</h2>
+          <span class="next-steps__count ${countClass}">${escapeHtml(ready ? `${actionable.length}件` : model.statusLabel)}</span>
+          ${!open && actionable[0] ? `<span class="next-steps__peek">次: ${escapeHtml(actionable[0].label)}</span>` : ""}
+        </div>
+        <button class="icon-button icon-button--ghost next-steps__toggle" type="button" data-action="toggle-next-steps" aria-expanded="${open}" ${open ? 'aria-controls="next-steps-body"' : ""}>
+          <span>${open ? "閉じる" : "開く"}</span>${icon(open ? "chevronUp" : "chevronDown")}
+        </button>
+      </div>
+      ${open ? `
+        <div class="next-steps__body" id="next-steps-body">
+          ${ready ? renderNextStepsReady(model, actionable, done, unknown) : renderNextStepsState(model)}
+        </div>
+      ` : ""}
+    </section>
+  `;
+}
+
+function renderNextStepsState(model) {
+  const iconName = model.status === "error" ? "alert" : model.status === "loading" ? "refresh" : "info";
+  return `
+    <p class="next-steps__state next-steps__state--${escapeAttribute(model.status)}">
+      ${icon(iconName)}<span>${escapeHtml(model.message)}</span>
+    </p>
+  `;
+}
+
+function renderNextStepsReady(model, actionable, done, unknown) {
+  const limit = 3;
+  const showAll = Boolean(state.nextSteps.showAll);
+  const visible = showAll ? actionable : actionable.slice(0, limit);
+  const hiddenCount = actionable.length - visible.length;
+  const firstSetup = done.length === 0 && actionable.length > 1;
+  const emptyMessage = unknown.length
+    ? "取得済みの項目は、案内している設定がそろっています。未取得の項目は下から確認できます。"
+    : "案内している項目は、保存済みの設定でそろっています。運用に合わせて各ページで見直せます。";
+  return `
+    <p class="next-steps__note">
+      ${escapeHtml(model.guildName ? `「${model.guildName}」の保存済みの設定をもとに表示しています。` : "保存済みの設定をもとに表示しています。")}
+      最後に取得した設定値の案内です。Discord側の状態や権限、他の管理者による変更は確認していません。
+      ${firstSetup ? "はじめて設定する場合は、上から順に進めるのがおすすめです。" : ""}
+      <span class="next-steps__editing-note">このページの未保存の変更は、保存するまで反映されません。</span>
+    </p>
+    ${visible.length
+      ? `<ol class="next-steps__list">${visible.map((item, index) => renderNextStepItem(model, item, index)).join("")}</ol>`
+      : `<p class="next-steps__empty">${icon("success")}<span>${escapeHtml(emptyMessage)}</span></p>`}
+    ${actionable.length > limit ? `
+      <button class="next-steps__more" type="button" data-action="toggle-next-steps-all" aria-expanded="${showAll}">
+        ${showAll ? "表示を減らす" : `ほか${hiddenCount}件を表示`}
+      </button>
+    ` : ""}
+    ${done.length ? renderNextStepsDone(model, done) : ""}
+    ${unknown.length ? renderNextStepsUnknown(model, unknown) : ""}
+  `;
+}
+
+function renderNextStepItem(model, item, index) {
+  const current = item.id === model.currentId;
+  return `
+    <li class="next-steps__item ${current ? "next-steps__item--current" : ""}">
+      <span class="next-steps__index">${index + 1}</span>
+      <div class="next-steps__copy">
+        <div class="next-steps__title">
+          ${icon(item.icon)}
+          <strong>${escapeHtml(item.label)}</strong>
+          <span class="next-steps__chip next-steps__chip--${escapeAttribute(item.status)} ${current ? "next-steps__saved-only" : ""}">${escapeHtml(nextStepChipLabel(item.status))}</span>
+          ${current ? `<span class="next-steps__chip next-steps__chip--editing next-steps__editing-only">編集中</span>` : ""}
+        </div>
+        <p class="next-steps__reason ${current ? "next-steps__saved-only" : ""}">${escapeHtml(item.reason)}</p>
+        ${current ? `<p class="next-steps__reason next-steps__editing-only">未保存の変更があります。保存すると、ここに反映されます。</p>` : ""}
+      </div>
+      ${current ? `<span class="next-steps__here">このページ</span>` : renderNextStepOpenButton(model, item)}
+    </li>
+  `;
+}
+
+function renderNextStepOpenButton(model, item, label = "開く") {
+  // One は既存のページ切替（data-tab → requestPageChange）、Guard は既存の機能・サーバー切替を経由し、未保存変更の保護を通す。
+  const target = model.product === "guard"
+    ? `data-action="open-guard-next-step" data-next-step-feature="${escapeAttribute(item.id)}" data-next-step-guild="${escapeAttribute(model.guildId)}"`
+    : `data-tab="${escapeAttribute(item.id)}"`;
+  return `
+    <button class="icon-button icon-button--ghost next-steps__open" type="button" ${target} aria-label="${escapeAttribute(`${item.label}を開く`)}">
+      <span>${escapeHtml(label)}</span>${icon("chevronRight")}
+    </button>
+  `;
+}
+
+function renderNextStepsDone(model, done) {
+  return `
+    <div class="next-steps__summary">
+      <span class="next-steps__summary-label">保存済み</span>
+      <span class="next-steps__summary-items">
+        ${done.map((item) => `
+          <span class="next-steps__tag">
+            ${escapeHtml(item.label)}${item.id === model.currentId ? `<span class="next-steps__editing-only">（編集中）</span>` : ""}
+          </span>
+        `).join("")}
+      </span>
+    </div>
+  `;
+}
+
+function renderNextStepsUnknown(model, unknown) {
+  const first = unknown.find((item) => item.id !== model.currentId) ?? null;
+  const labels = unknown.slice(0, 3).map((item) => item.label).join("、");
+  const rest = unknown.length > 3 ? ` ほか${unknown.length - 3}件` : "";
+  return `
+    <div class="next-steps__summary next-steps__summary--unknown">
+      <span class="next-steps__summary-label">未取得</span>
+      <span>${escapeHtml(`${labels}${rest}`)}：開くと保存状態を確認できます。</span>
+      ${first ? renderNextStepOpenButton(model, first, `${first.label}を開く`) : ""}
+    </div>
+  `;
+}
+
+function nextStepIsActionable(item) {
+  return ["todo", "partial", "optional"].includes(item.status);
+}
+
+function nextStepChipLabel(status) {
+  return { todo: "未設定", partial: "あと一歩", optional: "任意" }[status] ?? "";
+}
+
+function sortNextStepItems(items, currentId) {
+  const rank = { partial: 0, todo: 1, optional: 2 };
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((left, right) => {
+      const currentDiff = (left.item.id === currentId ? 0 : 1) - (right.item.id === currentId ? 0 : 1);
+      const statusDiff = (rank[left.item.status] ?? 3) - (rank[right.item.status] ?? 3);
+      return currentDiff || statusDiff || left.index - right.index;
+    })
+    .map(({ item }) => item);
+}
+
+function syncNextStepsEditingState() {
+  // 入力中は render が保留されるため、編集中の表示だけはここで即時に切り替える。
+  const panel = root.querySelector("[data-next-steps]");
+  if (panel) {
+    panel.classList.toggle("next-steps--editing", hasUnsavedChanges());
+  }
+}
+
+function oneNextStepsModel() {
+  const view = activeSettingsView();
+  if (view !== "tts" && view !== "features") {
+    return null;
+  }
+  const guild = selectedGuild();
+  const base = {
+    product: "one",
+    guildId: state.selectedGuildId ?? "",
+    guildName: guild?.name ?? "",
+    currentId: activeSettingsPage().id,
+    items: [],
+  };
+  if (!state.selectedGuildId || !selectedGuildCanConfigure()) {
+    const installHint = state.guilds.some(oneGuildInstallable)
+      ? "BOTが入っていないサーバーは、サーバー一覧の「BOT未導入」から導入できます。導入後は「一覧を再確認」で反映できます。"
+      : "";
+    return { ...base, status: "unselected", statusLabel: "サーバー未選択", message: `設定するサーバーを選ぶと、そのサーバーで次にできることを表示します。${installHint}` };
+  }
+  if (!state.browserOnline) {
+    return { ...base, status: "offline", statusLabel: "未接続", message: "ネットワークに接続されていないため、表示を控えています。接続が戻ると保存状態から表示します。" };
+  }
+  if (state.loading || state.guildDataRequestGuildId) {
+    return { ...base, status: "loading", statusLabel: "読み込み中", message: "このサーバーの保存状態を読み込み中です。" };
+  }
+  if (state.guildDataError) {
+    return { ...base, status: "error", statusLabel: "取得エラー", message: "保存状態を取得できなかったため、次にできることは表示していません。" };
+  }
+  if (state.guildDataGuildId !== state.selectedGuildId) {
+    return { ...base, status: "mismatch", statusLabel: "未取得", message: "選択中のサーバーの保存状態をまだ取得していないため、表示を控えています。" };
+  }
+  const features = state.savedFeatureSettings ? normalizeFeatureSettings(state.savedFeatureSettings) : null;
+  const tts = state.savedSettings ? normalizeDashboardSettings(state.savedSettings) : null;
+  const visiblePageIds = new Set(visibleSettingsPages().map((page) => page.id));
+  const items = oneNextStepDefinitions()
+    .filter((definition) => visiblePageIds.has(definition.id))
+    .map((definition) => {
+      const page = SETTINGS_PAGES.find((item) => item.id === definition.id);
+      const source = definition.source === "tts" ? tts : features;
+      const result = source ? definition.evaluate(source) : { status: "unknown", reason: "" };
+      return { id: definition.id, label: page?.label ?? definition.id, icon: page?.icon ?? "settings", reason: "", ...result };
+    });
+  if (items.every((item) => item.status === "unknown")) {
+    return { ...base, status: "unknown", statusLabel: "未取得", message: "このサーバーの保存状態はまだ取得していません。" };
+  }
+  return { ...base, status: "ready", items };
+}
+
+function oneNextStepDefinitions() {
+  // 並び順は初回導入で進めやすい順。サーバーの運用によって不要な項目もあるため「必須」とは表示しない。
+  return [
+    { id: "welcome-message", source: "features", evaluate: (features) => evaluateMemberMessageStep(features.welcome_message, false) },
+    { id: "tts", source: "tts", evaluate: evaluateTtsStep },
+    { id: "ticket", source: "features", evaluate: (features) => evaluateTicketStep(features.ticket) },
+    { id: "role-panel", source: "features", evaluate: (features) => evaluateRolePanelStep(features.role_panel) },
+    { id: "vc-notification", source: "features", evaluate: (features) => evaluateVcNotificationStep(features.vc_notification) },
+    { id: "temporary-vc", source: "features", evaluate: (features) => evaluateTemporaryVoiceStep(features.temporary_voice) },
+    { id: "bump-rank", source: "features", evaluate: (features) => evaluateBumpRankStep(features.bump_rank) },
+    { id: "leave-message", source: "features", evaluate: (features) => evaluateMemberMessageStep(features.leave_message, true) },
+    { id: "server-rank", source: "features", evaluate: (features) => evaluateServerRankStep(features.bump_rank) },
+    { id: "global-chat", source: "features", evaluate: (features) => evaluateGlobalChatStep(features.global_chat_channel_id) },
+    { id: "sticky-message", source: "features", evaluate: (features) => evaluateStickyMessageStep(features.sticky_messages) },
+  ];
+}
+
+function evaluateMemberMessageStep(value, isLeave) {
+  const settings = normalizeWelcomeMessageSettings(value);
+  const pendingStatus = isLeave ? "optional" : "todo";
+  if (settings.enabled && settings.channel_id && settings.message) {
+    return { status: "done" };
+  }
+  if (settings.enabled) {
+    return { status: "partial", reason: "送信はONで保存されていますが、送信先チャンネルか本文が保存されていません。" };
+  }
+  if (settings.channel_id || settings.message) {
+    return { status: pendingStatus, reason: "送信先や本文は保存されていますが、送信はOFFです。" };
+  }
+  return {
+    status: pendingStatus,
+    reason: isLeave
+      ? "メンバーが退出したとき、指定チャンネルへメッセージを送れます。"
+      : "新しく参加したメンバーへ、指定チャンネルで歓迎メッセージを送れます。送信先と本文を決めて保存します。",
+  };
+}
+
+function evaluateTtsStep(settings) {
+  if (!settings.tts_enabled) {
+    return { status: "todo", reason: "読み上げはOFFで保存されています。ONにして、声や速度、ユーザー辞書を整えられます。" };
+  }
+  if (!(settings.auto_join_rules ?? []).length) {
+    return { status: "optional", reason: "読み上げはONです。VCとテキストチャンネルを組み合わせた自動読み上げ設定は、まだ保存されていません。" };
+  }
+  return { status: "done" };
+}
+
+function evaluateTicketStep(value) {
+  const settings = normalizeTicketSettings(value);
+  const ready = Boolean(settings.category_id && settings.staff_role_id && settings.panel_channel_id);
+  if (ready && settings.panel_message_id) {
+    return { status: "done" };
+  }
+  if (ready) {
+    return { status: "partial", reason: "カテゴリ、スタッフロール、パネル送信先は保存済みです。送信済みパネルの記録がないため、「パネルを送信」で設置できます。" };
+  }
+  if (settings.category_id || settings.staff_role_id || settings.panel_channel_id) {
+    return { status: "partial", reason: "一部の項目だけが保存されています。カテゴリ、スタッフロール、パネル送信先がそろうとパネルを送信できます。" };
+  }
+  return { status: "todo", reason: "メンバーが問い合わせ用のチケットを作れるようにできます。カテゴリ、スタッフロール、パネル送信先を保存してからパネルを送信します。" };
+}
+
+function evaluateRolePanelStep(value) {
+  const settings = normalizeRolePanelSettings(value);
+  const optionCount = settings.options.filter((option) => option.emoji && option.role_id).length;
+  const ready = Boolean(settings.channel_id && optionCount > 0);
+  if (ready && settings.message_id) {
+    return { status: "done" };
+  }
+  if (ready) {
+    return { status: "partial", reason: "送信先と、絵文字とロールの組み合わせは保存済みです。送信済みパネルの記録がないため、「パネルを送信」で設置できます。" };
+  }
+  if (settings.channel_id || optionCount > 0) {
+    return { status: "partial", reason: "送信先チャンネルと、絵文字とロールの組み合わせ（1件以上）がそろうとパネルを送信できます。" };
+  }
+  return { status: "todo", reason: "メンバーがリアクションでロールを付け外しできるパネルを作れます。" };
+}
+
+function evaluateVcNotificationStep(value) {
+  const settings = normalizeVcNotificationSettings(value);
+  if (settings.notification_channel_id && (!settings.role_id || settings.reaction_channel_id)) {
+    return { status: "done" };
+  }
+  if (settings.role_id && !settings.reaction_channel_id) {
+    return { status: "partial", reason: "通知ロールを使う場合は、リアクション案内チャンネルも選択してください。" };
+  }
+  if (settings.reaction_channel_id || settings.notification_channel_id || settings.role_id) {
+    return { status: "partial", reason: "VC参加通知チャンネルを選択してください。ロールは任意で、未選択ならメンションなしで通知します。" };
+  }
+  return { status: "todo", reason: "VC参加をチャンネルへ通知できます。通知ロールは任意で、未選択ならメンションなしで送信します。" };
+}
+
+function evaluateTemporaryVoiceStep(value) {
+  const settings = normalizeTemporaryVoiceSettings(value);
+  if (settings.trigger_channel_id && settings.category_id) {
+    return { status: "done" };
+  }
+  if (settings.trigger_channel_id || settings.category_id) {
+    return { status: "partial", reason: "登録VCと作成先カテゴリの一方だけが保存されています。" };
+  }
+  return { status: "todo", reason: "登録VCに参加したメンバー用に、一時VCを自動で作成できます。" };
+}
+
+function evaluateBumpRankStep(value) {
+  const settings = normalizeBumpRankSettings(value);
+  if (settings.channel_id && settings.role_id) {
+    return { status: "done" };
+  }
+  if (settings.channel_id || settings.role_id) {
+    return { status: "partial", reason: "再通知チャンネルとメンションロールの一方だけが保存されています。" };
+  }
+  return { status: "todo", reason: "DISBOARDの/bumpやディス速の/upの成功を検知し、2時間後に再実行を通知できます。" };
+}
+
+function evaluateServerRankStep(value) {
+  const settings = normalizeBumpRankSettings(value);
+  if (!settings.active_ranking_sources.length) {
+    return { status: "optional", reason: "アクティブランクに加算する項目が保存されていません。加算する項目を選べます。" };
+  }
+  if (settings.reset_interval === "none") {
+    return { status: "optional", reason: "アクティブランクの定期リセットと、リセット時のランキング送信を設定できます。" };
+  }
+  if (!settings.ranking_channel_id) {
+    return { status: "optional", reason: "リセット周期は保存されていますが、リセット時にランキングを送るチャンネルは保存されていません。" };
+  }
+  return { status: "done" };
+}
+
+function evaluateGlobalChatStep(channelId) {
+  if (normalizeNullableString(channelId)) {
+    return { status: "done" };
+  }
+  return { status: "optional", reason: "指定したチャンネルの投稿を、グローバルチャットを有効にした他サーバーと中継できます。" };
+}
+
+function evaluateStickyMessageStep(rules) {
+  if (Array.isArray(rules) && rules.length > 0) {
+    return { status: "done" };
+  }
+  return { status: "optional", reason: "重要な案内を、チャンネルの下部に再掲できます。" };
+}
+
+function guardNextStepsModel() {
+  const feature = activeGuardFeature();
+  if (!["verification", "security", "invitation", "moderation", "risk", "logging", "operator-notices"].includes(feature.id)) {
+    return null;
+  }
+  const guild = activeGuardSelectedGuild();
+  const base = {
+    product: "guard",
+    guildId: guild?.id ?? "",
+    guildName: guild?.name ?? "",
+    currentId: feature.id,
+    items: [],
+  };
+  if (!guardNetworkAvailable()) {
+    return { ...base, status: "offline", statusLabel: "未接続", message: "ネットワークに接続されていないため、表示を控えています。接続が戻ると保存状態から表示します。" };
+  }
+  if (state.guard.source === "api-error") {
+    return { ...base, status: "error", statusLabel: "接続エラー", message: "Guard APIに接続できないため、次にできることは表示していません。" };
+  }
+  if (state.guard.loading || !state.guard.loadedAt) {
+    return { ...base, status: "loading", statusLabel: "読み込み中", message: "Guardの保存状態を読み込み中です。" };
+  }
+  if (state.guard.source !== "api" || !state.guard.hasLoadedApiSettings) {
+    return { ...base, status: "unknown", statusLabel: "未取得", message: "Guard APIから保存状態をまだ取得していないため、表示を控えています。" };
+  }
+  if (!state.guard.nextStepsSettingsComplete) {
+    return { ...base, status: "error", statusLabel: "一部未取得", message: "設定の一部を取得できなかったため、案内を表示していません。未保存の変更を保存してからページを再読み込みしてください。" };
+  }
+  if (!guild) {
+    const installHint = guardInstallableGuilds().length
+      ? "Guard BOTが入っていないサーバーは、サーバー一覧の「BOT未導入」から導入できます。導入後は「一覧を再確認」で反映できます。"
+      : guardUnconfirmedGuilds().length
+        ? "参加状態を確認できないサーバーは、サーバー一覧の「一覧を再確認」から確認し直せます。"
+        : "";
+    return { ...base, status: "unselected", statusLabel: "サーバー未選択", message: `設定するサーバーを選ぶと、そのサーバーで次にできることを表示します。${installHint}` };
+  }
+  const items = guardNextStepDefinitions().map((definition) => {
+    const featureMeta = GUARD_FEATURES.find((item) => item.id === definition.id);
+    return {
+      id: definition.id,
+      label: featureMeta?.label ?? definition.id,
+      icon: featureMeta?.icon ?? "shield",
+      reason: "",
+      ...definition.evaluate(guild.id),
+    };
+  });
+  return { ...base, status: "ready", items };
+}
+
+function guardNextStepDefinitions() {
+  const savedRow = (rows, guildId) => (Array.isArray(rows) ? rows.find((row) => row.guild_id === guildId) : null) ?? null;
+  return [
+    {
+      id: "verification",
+      evaluate: (guildId) => {
+        const row = savedRow(state.guard.verificationSettings, guildId);
+        if (!row) {
+          return { status: "todo", reason: "認証ボタンの配置先、付与ロール、ログの送信先を設定できます。保存後にパネルと権限を確認してください。" };
+        }
+        if (!row.enabled) {
+          return { status: "todo", reason: "認証設定は保存されていますが、認証機能はOFFです。" };
+        }
+        if (!row.button_channel_id || !row.log_channel_id || !row.role_id) {
+          return { status: "partial", reason: "認証はONですが、認証ボタンの配置チャンネル、ログチャンネル、付与ロールがそろっていません。" };
+        }
+        return { status: "done" };
+      },
+    },
+    {
+      id: "logging",
+      evaluate: (guildId) => {
+        const row = savedRow(state.guard.loggingSettings, guildId);
+        const activeCount = row
+          ? Object.values(row.events ?? {}).filter((event) => event?.enabled && event?.channel_id).length
+          : 0;
+        if (activeCount > 0) {
+          return { status: "done" };
+        }
+        if (row && Object.values(row.events ?? {}).some((event) => event?.channel_id)) {
+          return { status: "partial", reason: "送信先があるログはOFFです。有効にするイベントと送信先を確認してください。" };
+        }
+        return { status: "todo", reason: "ログの送信先チャンネルが保存されていません。参加・BAN・ロール変更などを、イベントごとに記録先へ送れます。" };
+      },
+    },
+    {
+      id: "moderation",
+      evaluate: (guildId) => {
+        const row = savedRow(state.guard.moderationSettings, guildId);
+        const features = Object.values(row?.features ?? {});
+        if (!features.some((item) => item?.enabled)) {
+          return { status: "todo", reason: "保存済みの設定では、有効な検知がありません。連投・招待リンク・メンションなどから必要な検知を選べます。はじめは「ゆるめ」から試せます。" };
+        }
+        const ngWords = row?.features?.ng_words;
+        if (ngWords?.enabled && !(ngWords.ng_words ?? []).length) {
+          return { status: "partial", reason: "NGワード検知はONですが、NGワードが保存されていません。" };
+        }
+        return { status: "done" };
+      },
+    },
+    {
+      id: "risk",
+      evaluate: (guildId) => {
+        const row = savedRow(state.guard.riskSettings, guildId);
+        if (row?.enabled) {
+          return { status: "done" };
+        }
+        return {
+          status: "todo",
+          reason: `${row ? "危険度判断はOFFで保存されています。" : "危険度判断の保存済み設定がありません。"}有効にすると、Guardが観測した情報から参加者の危険度を算出し、管理者DMやログで確認できます。`,
+        };
+      },
+    },
+    {
+      id: "invitation",
+      evaluate: (guildId) => {
+        const row = savedRow(state.guard.invitationSettings, guildId);
+        if (row?.enabled) {
+          return { status: "done" };
+        }
+        return { status: "optional", reason: "新しく作成された招待リンクを、作成直後に無効化できます。既存のリンクは変更しません。必要なときだけONにしてください。" };
+      },
+    },
+  ];
+}
+
+function requestGuardNextStep(featureId, guildId) {
+  if (state.activeProduct !== "guard" || !featureId) {
+    return;
+  }
+  const targetGuildId = String(guildId ?? "");
+  const targetGuildAvailable = guardConfigurableGuilds().some((guild) => guild.id === targetGuildId);
+  // 既存の機能切替を使う。未保存の変更があれば保存/破棄バーが出て、ここでは遷移しない。
+  requestGuardFeatureChange(featureId);
+  if (!targetGuildAvailable) {
+    return;
+  }
+  if (state.guard.pendingFeatureId === featureId) {
+    // 保存/破棄の完了後に、案内を出したサーバーへ合わせる。
+    state.guard.pendingFeatureGuildId = targetGuildId;
+    return;
+  }
+  if (
+    state.guard.activeFeature === featureId &&
+    !hasPendingNavigation() &&
+    activeGuardSelectedGuild()?.id !== targetGuildId
+  ) {
+    // 既存のサーバー切替を使う（未保存の変更があれば保存/破棄バーで止まる）。
+    requestGuardGuildChange(targetGuildId);
+  }
+}
+
+function alignGuardFeatureGuild(guildId) {
+  const targetGuildId = String(guildId ?? "");
+  if (
+    !targetGuildId ||
+    activeGuardSelectedGuild()?.id === targetGuildId ||
+    hasUnsavedChanges() ||
+    !guardConfigurableGuilds().some((guild) => guild.id === targetGuildId)
+  ) {
+    return;
+  }
+  applyGuardSettingsForGuild(targetGuildId);
+  void ensureDashboardAccessLogged("guard", targetGuildId);
 }
 
 async function ensureGuardDashboardReady(options = {}) {
@@ -6522,16 +7657,18 @@ async function performGuardDataLoad(options = {}) {
 
   if (state.guard.apiBase) {
     try {
-      const [healthResult, statusResult, settingsResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult, optionsResult] = await Promise.allSettled([
+      const [healthResult, statusResult, settingsResult, botCheckResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult, optionsResult, securityResult] = await Promise.allSettled([
         guardFetchJson(guardApiUrl("/health")),
         guardFetchJson(guardApiUrl("/status")),
         guardFetchJson(guardApiUrl("/verification/settings")),
+        guardFetchJson(guardApiUrl("/bot-check/settings")),
         guardFetchJson(guardApiUrl("/invitation/settings")),
         guardFetchJson(guardApiUrl("/operator-notices/settings")),
         guardFetchJson(guardApiUrl("/moderation/settings")),
         guardFetchJson(guardApiUrl("/logging/settings")),
         guardFetchJson(guardApiUrl("/risk/settings")),
         guardFetchJson(guardApiUrl("/verification/options")),
+        guardFetchJson(guardApiUrl("/security/settings")),
       ]);
       if (healthResult.status !== "fulfilled") {
         throw healthResult.reason;
@@ -6540,7 +7677,7 @@ async function performGuardDataLoad(options = {}) {
         throw statusResult.reason;
       }
       if (!hadLoadedApiSettings) {
-        const requiredSettingsFailure = [settingsResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult]
+        const requiredSettingsFailure = [settingsResult, botCheckResult, invitationResult, operatorNoticesResult, moderationResult, loggingResult, riskResult]
           .find((result) => result.status === "rejected");
         if (requiredSettingsFailure?.status === "rejected") {
           throw requiredSettingsFailure.reason;
@@ -6557,11 +7694,23 @@ async function performGuardDataLoad(options = {}) {
         }
         return;
       }
+      state.guard.nextStepsSettingsComplete = [settingsResult, botCheckResult, invitationResult, moderationResult, loggingResult, riskResult]
+        .every((result) => result.status === "fulfilled" && Array.isArray(result.value?.settings));
       state.guard.health = healthResult.value;
       state.guard.status = normalizeGuardStatus(statusResult.value);
       state.guard.events = [];
       if (settingsResult.status === "fulfilled") {
         state.guard.verificationSettings = normalizeGuardVerificationSettings(settingsResult.value?.settings);
+      }
+      if (botCheckResult.status === "fulfilled") {
+        state.guard.botCheckSettings = normalizeGuardBotCheckSettings(botCheckResult.value?.settings);
+      }
+      if (securityResult.status === "fulfilled") {
+        state.guard.securitySettings = normalizeGuardSecuritySettings(securityResult.value?.settings);
+        state.guard.securityAvailable = true;
+      } else if (securityResult.reason instanceof ApiError && securityResult.reason.status === 404) {
+        state.guard.securitySettings = [];
+        state.guard.securityAvailable = false;
       }
       if (invitationResult.status === "fulfilled") {
         state.guard.invitationSettings = normalizeGuardInvitationSettings(invitationResult.value?.settings);
@@ -6590,13 +7739,18 @@ async function performGuardDataLoad(options = {}) {
         state.guard.riskMemberActionsEnabled = riskResult.value?.member_actions_enabled === true;
       }
       state.guard.verificationRecords = [];
-      if (optionsResult.status === "fulfilled" && optionsResult.value) {
+      if (optionsResult.status === "fulfilled" && isObject(optionsResult.value)) {
         state.guard.verificationOptions = normalizeGuardVerificationOptions(optionsResult.value);
         state.guard.verificationOptionsError = null;
       } else if (optionsResult.status === "rejected") {
         state.guard.verificationOptionsError = optionsResult.reason instanceof Error ? optionsResult.reason.message : String(optionsResult.reason);
+      } else {
+        // 空・不正な応答で前回の一覧を「最新」と扱わないよう、取得失敗として残す。
+        state.guard.verificationOptionsError = "Guardのサーバー情報を読み取れませんでした。";
       }
       hydrateGuardVerificationForm();
+      hydrateGuardBotCheckForm();
+      hydrateGuardSecurityForm();
       hydrateGuardInvitationForm();
       hydrateGuardOperatorNoticesForm();
       hydrateGuardModerationForm();
@@ -6653,6 +7807,8 @@ async function performGuardDataLoad(options = {}) {
     state.guard.statusFailureCount = Math.max(1, state.guard.statusFailureCount);
   }
   state.guard.verificationSettings = [];
+  state.guard.botCheckSettings = [];
+  state.guard.securitySettings = [];
   state.guard.invitationSettings = [];
   state.guard.operatorNoticesSettings = [];
   state.guard.moderationSettings = [];
@@ -6664,6 +7820,8 @@ async function performGuardDataLoad(options = {}) {
   state.guard.verificationOptions = null;
   state.guard.verificationRecords = [];
   hydrateGuardVerificationForm();
+  hydrateGuardBotCheckForm();
+  hydrateGuardSecurityForm();
   hydrateGuardInvitationForm();
   hydrateGuardOperatorNoticesForm();
   hydrateGuardModerationForm();
@@ -7143,6 +8301,22 @@ function guardPanelFailureDetails(panel, options = {}) {
   return { reason, errorCode: rawCode || derivedCode.slice(0, 96), message };
 }
 
+function guardCommittedSettingsNotice(error) {
+  const payload = error?.payload;
+  if (!isObject(payload) || payload.persistence_status !== "committed") {
+    return null;
+  }
+  const diagnostic = String(payload.diagnostic_id ?? "").trim();
+  return `${payload.message || "設定は保存されましたが、後続処理を完了できませんでした。"}${diagnostic ? `（診断ID: ${diagnostic}）` : ""}`;
+}
+
+function replaceGuardGuildSettings(rows, guildId, settings) {
+  return [
+    ...rows.filter((item) => String(item?.guild_id ?? "") !== String(guildId)),
+    settings,
+  ];
+}
+
 function guardPanelSemanticError(panel, operationId, options = {}) {
   const failure = guardPanelFailureDetails(panel, options);
   if (!failure) {
@@ -7174,6 +8348,11 @@ function mergeGuardOperationResult(initialPayload, operation, requestUrl, operat
   if (kind === "verification_panel") {
     const semanticError = guardPanelSemanticError(result, operationId, { terminalResult: true });
     if (semanticError) {
+      semanticError.payload = {
+        ...initialPayload,
+        panel: result,
+        operation_id: operationId,
+      };
       throw semanticError;
     }
     return {
@@ -7685,8 +8864,11 @@ function normalizeGuardVerificationRecords(records) {
 
 function normalizeGuardVerificationOptions(payload) {
   const guilds = Array.isArray(payload?.guilds) ? payload.guilds : [];
+  const guildIdCount = guilds.filter((guild) => String(guild?.id ?? "")).length;
   return {
     bot_connected: payload?.bot_connected !== false,
+    // guilds 配列が無い・IDの無い要素がある応答は不完全とみなし、未導入の判定には使わない。
+    guilds_complete: Array.isArray(payload?.guilds) && guildIdCount === guilds.length,
     guilds: guilds.map((guild) => ({
       id: String(guild?.id ?? ""),
       name: String(guild?.name ?? "Unknown Guild"),
@@ -7755,6 +8937,358 @@ function normalizeGuardInvitationForm(form) {
   };
 }
 
+function normalizeGuardBotCheckForm(form) {
+  return {
+    guild_id: String(form?.guild_id ?? ""),
+    enabled: form?.enabled === true,
+    required_approvals: clampInteger(Number(form?.required_approvals ?? 1), 1, 100),
+  };
+}
+
+function clampFloat(value, min, max, fallback) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.round(Math.min(max, Math.max(min, parsed)) * 10) / 10;
+}
+
+function normalizeGuardSecuritySnowflakes(value, limit = 100) {
+  const rawItems = typeof value === "string"
+    ? value.replace(/,/g, " ").split(/\s+/)
+    : Array.isArray(value)
+      ? value
+      : value
+        ? [value]
+        : [];
+  const result = [];
+  const seen = new Set();
+  for (const item of rawItems) {
+    const cleaned = String(item ?? "").trim();
+    if (/^\d+$/.test(cleaned) && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      result.push(cleaned);
+      if (result.length >= limit) {
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+function normalizeGuardSecurityDomains(value, limit = 200) {
+  const rawItems = typeof value === "string"
+    ? value.replace(/,/g, "\n").split(/\r?\n/)
+    : Array.isArray(value)
+      ? value
+      : value
+        ? [value]
+        : [];
+  const result = [];
+  const seen = new Set();
+  for (const item of rawItems) {
+    let cleaned = String(item ?? "").trim().toLowerCase().replace(/^\.+/, "");
+    if (cleaned.includes("://")) {
+      cleaned = cleaned.split("://")[1] ?? "";
+    }
+    cleaned = (cleaned.split("/")[0] ?? "").split(":")[0].trim();
+    if (!cleaned || cleaned.length > 120 || !cleaned.includes(".")) {
+      continue;
+    }
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      result.push(cleaned);
+      if (result.length >= limit) {
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+function normalizeGuardSecurityIso(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) {
+    return null;
+  }
+  const timestamp = Date.parse(raw);
+  if (!Number.isFinite(timestamp)) {
+    return null;
+  }
+  return new Date(timestamp).toISOString();
+}
+
+function defaultGuardSecurityForm(guildId = "") {
+  return {
+    guild_id: String(guildId ?? ""),
+    alert_channel_id: "",
+    preset: "",
+    dry_run_until: null,
+    anti_nuke: {
+      enabled: false,
+      action: "strip_roles",
+      window_seconds: 20,
+      channel_delete_limit: 3,
+      role_delete_limit: 3,
+      ban_limit: 5,
+      kick_limit: 5,
+      webhook_create_limit: 4,
+      guild_update_limit: 3,
+      permission_escalation_guard: true,
+      webhook_abuse_guard: true,
+      trusted_user_ids: [],
+      trusted_bot_ids: [],
+    },
+    raid_mode: {
+      enabled: false,
+      join_threshold: 10,
+      window_seconds: 15,
+      duration_minutes: 15,
+      use_incident_actions: true,
+      auto_timeout_new_joins: false,
+      impersonation_guard: true,
+    },
+    phishing: {
+      enabled: false,
+      block_suspicious_domains: true,
+      block_malware_attachments: true,
+      compromised_account_quarantine: true,
+      quarantine_timeout_minutes: 60,
+      whitelisted_domains: [],
+    },
+    escalation: {
+      enabled: false,
+      decay_hours: 24,
+      strike2_timeout_minutes: 5,
+      strike3_timeout_minutes: 60,
+      strike4_timeout_minutes: 1440,
+      notify_user_dm: true,
+    },
+    trust: {
+      enabled: true,
+      min_member_days: 7,
+      exempt_boosters: true,
+      exempt_verified: true,
+      relax_multiplier: 1.5,
+      trusted_role_ids: [],
+    },
+    backup: {
+      auto_snapshot_enabled: false,
+    },
+  };
+}
+
+function normalizeGuardSecurityForm(form) {
+  const data = isObject(form) ? form : {};
+  const guildId = String(data.guild_id ?? "").trim();
+  const rawNuke = isObject(data.anti_nuke) ? data.anti_nuke : {};
+  const rawRaid = isObject(data.raid_mode) ? data.raid_mode : {};
+  const rawPhish = isObject(data.phishing) ? data.phishing : {};
+  const rawEsc = isObject(data.escalation) ? data.escalation : {};
+  const rawTrust = isObject(data.trust) ? data.trust : {};
+  const rawBackup = isObject(data.backup) ? data.backup : {};
+
+  const alertChannelRaw = String(data.alert_channel_id ?? "").trim();
+  const alertChannelId = /^\d+$/.test(alertChannelRaw) ? alertChannelRaw : "";
+  const presetRaw = String(data.preset ?? "").trim().toLowerCase();
+  const preset = GUARD_SECURITY_PRESETS.some((item) => item.id === presetRaw) ? presetRaw : "";
+  const actionRaw = String(rawNuke.action ?? "strip_roles").trim().toLowerCase();
+  const nukeAction = GUARD_SECURITY_ANTI_NUKE_ACTIONS.some((item) => item.id === actionRaw)
+    ? actionRaw
+    : "strip_roles";
+
+  return {
+    guild_id: guildId,
+    alert_channel_id: alertChannelId,
+    preset,
+    dry_run_until: normalizeGuardSecurityIso(data.dry_run_until),
+    anti_nuke: {
+      enabled: rawNuke.enabled === true,
+      action: nukeAction,
+      window_seconds: clampInteger(Number(rawNuke.window_seconds ?? 20), 5, 120),
+      channel_delete_limit: clampInteger(Number(rawNuke.channel_delete_limit ?? 3), 2, 20),
+      role_delete_limit: clampInteger(Number(rawNuke.role_delete_limit ?? 3), 2, 20),
+      ban_limit: clampInteger(Number(rawNuke.ban_limit ?? 5), 2, 30),
+      kick_limit: clampInteger(Number(rawNuke.kick_limit ?? 5), 2, 30),
+      webhook_create_limit: clampInteger(Number(rawNuke.webhook_create_limit ?? 4), 2, 20),
+      guild_update_limit: clampInteger(Number(rawNuke.guild_update_limit ?? 3), 2, 15),
+      permission_escalation_guard: rawNuke.permission_escalation_guard !== false,
+      webhook_abuse_guard: rawNuke.webhook_abuse_guard !== false,
+      trusted_user_ids: normalizeGuardSecuritySnowflakes(rawNuke.trusted_user_ids),
+      trusted_bot_ids: normalizeGuardSecuritySnowflakes(rawNuke.trusted_bot_ids),
+    },
+    raid_mode: {
+      enabled: rawRaid.enabled === true,
+      join_threshold: clampInteger(Number(rawRaid.join_threshold ?? 10), 4, 100),
+      window_seconds: clampInteger(Number(rawRaid.window_seconds ?? 15), 5, 120),
+      duration_minutes: clampInteger(Number(rawRaid.duration_minutes ?? 15), 3, 120),
+      use_incident_actions: rawRaid.use_incident_actions !== false,
+      auto_timeout_new_joins: rawRaid.auto_timeout_new_joins === true,
+      impersonation_guard: rawRaid.impersonation_guard !== false,
+    },
+    phishing: {
+      enabled: rawPhish.enabled === true,
+      block_suspicious_domains: rawPhish.block_suspicious_domains !== false,
+      block_malware_attachments: rawPhish.block_malware_attachments !== false,
+      compromised_account_quarantine: rawPhish.compromised_account_quarantine !== false,
+      quarantine_timeout_minutes: clampInteger(Number(rawPhish.quarantine_timeout_minutes ?? 60), 5, 1440),
+      whitelisted_domains: normalizeGuardSecurityDomains(rawPhish.whitelisted_domains),
+    },
+    escalation: {
+      enabled: rawEsc.enabled === true,
+      decay_hours: clampInteger(Number(rawEsc.decay_hours ?? 24), 1, 168),
+      strike2_timeout_minutes: clampInteger(Number(rawEsc.strike2_timeout_minutes ?? 5), 1, 1440),
+      strike3_timeout_minutes: clampInteger(Number(rawEsc.strike3_timeout_minutes ?? 60), 5, 10080),
+      strike4_timeout_minutes: clampInteger(Number(rawEsc.strike4_timeout_minutes ?? 1440), 15, 40320),
+      notify_user_dm: rawEsc.notify_user_dm !== false,
+    },
+    trust: {
+      enabled: rawTrust.enabled !== false,
+      min_member_days: clampInteger(Number(rawTrust.min_member_days ?? 7), 1, 365),
+      exempt_boosters: rawTrust.exempt_boosters !== false,
+      exempt_verified: rawTrust.exempt_verified !== false,
+      relax_multiplier: clampFloat(rawTrust.relax_multiplier ?? 1.5, 1.0, 3.0, 1.5),
+      trusted_role_ids: normalizeGuardSecuritySnowflakes(rawTrust.trusted_role_ids),
+    },
+    backup: {
+      auto_snapshot_enabled: rawBackup.auto_snapshot_enabled === true,
+    },
+  };
+}
+
+function normalizeGuardSecuritySettings(settings) {
+  if (!Array.isArray(settings)) {
+    return [];
+  }
+  return settings
+    .map((item) => ({
+      ...normalizeGuardSecurityForm(item),
+      updated_at: item?.updated_at ?? null,
+      updated_by: item?.updated_by ?? null,
+    }))
+    .filter((item) => item.guild_id);
+}
+
+function isGuardSecurityDryRunActive(form) {
+  const iso = normalizeGuardSecurityIso(form?.dry_run_until);
+  return Boolean(iso && Date.parse(iso) > Date.now());
+}
+
+function buildGuardSecurityPresetForm(guildId, preset, existingForm = null) {
+  const resolvedPreset = GUARD_SECURITY_PRESETS.some((item) => item.id === preset) ? preset : "balanced";
+  const base = normalizeGuardSecurityForm({
+    ...(existingForm ?? defaultGuardSecurityForm(guildId)),
+    guild_id: guildId,
+  });
+  base.preset = resolvedPreset;
+
+  if (resolvedPreset === "light") {
+    Object.assign(base.anti_nuke, {
+      enabled: true,
+      action: "strip_roles",
+      channel_delete_limit: 4,
+      role_delete_limit: 4,
+      ban_limit: 6,
+      kick_limit: 6,
+      permission_escalation_guard: true,
+      webhook_abuse_guard: true,
+    });
+    Object.assign(base.raid_mode, {
+      enabled: true,
+      join_threshold: 15,
+      window_seconds: 15,
+      duration_minutes: 10,
+      use_incident_actions: true,
+      auto_timeout_new_joins: false,
+      impersonation_guard: true,
+    });
+    Object.assign(base.phishing, {
+      enabled: true,
+      block_suspicious_domains: true,
+      block_malware_attachments: true,
+      compromised_account_quarantine: true,
+      quarantine_timeout_minutes: 30,
+    });
+    Object.assign(base.escalation, { enabled: false });
+    Object.assign(base.trust, { enabled: true, min_member_days: 3, relax_multiplier: 1.8 });
+    Object.assign(base.backup, { auto_snapshot_enabled: true });
+  } else if (resolvedPreset === "strict") {
+    Object.assign(base.anti_nuke, {
+      enabled: true,
+      action: "strip_roles",
+      channel_delete_limit: 2,
+      role_delete_limit: 2,
+      ban_limit: 3,
+      kick_limit: 3,
+      permission_escalation_guard: true,
+      webhook_abuse_guard: true,
+    });
+    Object.assign(base.raid_mode, {
+      enabled: true,
+      join_threshold: 7,
+      window_seconds: 15,
+      duration_minutes: 20,
+      use_incident_actions: true,
+      auto_timeout_new_joins: true,
+      impersonation_guard: true,
+    });
+    Object.assign(base.phishing, {
+      enabled: true,
+      block_suspicious_domains: true,
+      block_malware_attachments: true,
+      compromised_account_quarantine: true,
+      quarantine_timeout_minutes: 120,
+    });
+    Object.assign(base.escalation, {
+      enabled: true,
+      decay_hours: 24,
+      strike2_timeout_minutes: 10,
+      strike3_timeout_minutes: 120,
+      strike4_timeout_minutes: 1440,
+    });
+    Object.assign(base.trust, { enabled: true, min_member_days: 14, relax_multiplier: 1.3 });
+    Object.assign(base.backup, { auto_snapshot_enabled: true });
+  } else {
+    Object.assign(base.anti_nuke, {
+      enabled: true,
+      action: "strip_roles",
+      channel_delete_limit: 3,
+      role_delete_limit: 3,
+      ban_limit: 5,
+      kick_limit: 5,
+      permission_escalation_guard: true,
+      webhook_abuse_guard: true,
+    });
+    Object.assign(base.raid_mode, {
+      enabled: true,
+      join_threshold: 10,
+      window_seconds: 15,
+      duration_minutes: 15,
+      use_incident_actions: true,
+      auto_timeout_new_joins: false,
+      impersonation_guard: true,
+    });
+    Object.assign(base.phishing, {
+      enabled: true,
+      block_suspicious_domains: true,
+      block_malware_attachments: true,
+      compromised_account_quarantine: true,
+      quarantine_timeout_minutes: 60,
+    });
+    Object.assign(base.escalation, {
+      enabled: true,
+      decay_hours: 24,
+      strike2_timeout_minutes: 5,
+      strike3_timeout_minutes: 60,
+      strike4_timeout_minutes: 1440,
+    });
+    Object.assign(base.trust, { enabled: true, min_member_days: 7, relax_multiplier: 1.5 });
+    Object.assign(base.backup, { auto_snapshot_enabled: true });
+  }
+
+  return normalizeGuardSecurityForm(base);
+}
+
 function normalizeGuardOperatorNoticesForm(form) {
   return { guild_id: String(form?.guild_id ?? ""), ...normalizeOperatorNoticeSettings(form) };
 }
@@ -7765,6 +9299,17 @@ function normalizeGuardInvitationSettings(settings) {
   }
   return settings.map((item) => ({
     ...normalizeGuardInvitationForm(item),
+    updated_at: item?.updated_at ?? null,
+    updated_by: item?.updated_by ?? null,
+  })).filter((item) => item.guild_id);
+}
+
+function normalizeGuardBotCheckSettings(settings) {
+  if (!Array.isArray(settings)) {
+    return [];
+  }
+  return settings.map((item) => ({
+    ...normalizeGuardBotCheckForm(item),
     updated_at: item?.updated_at ?? null,
     updated_by: item?.updated_by ?? null,
   })).filter((item) => item.guild_id);
@@ -7998,17 +9543,24 @@ function normalizeGuardRiskSettings(settings) {
   })).filter((item) => item.guild_id);
 }
 
-function hydrateGuardVerificationForm() {
-  const form = state.guard.verificationForm;
+// 未保存の変更があるフォームは、再取得で一覧からサーバーが外れても別サーバーへ切り替えない（入力を失わないため）。
+function guardHydrateGuildId(view, form, candidates) {
+  const formGuildId = String(form?.guild_id ?? "");
+  if (formGuildId && isViewDirty(view)) {
+    return formGuildId;
+  }
   const guilds = guardConfigurableGuilds();
   const guildIds = new Set(guilds.map((guild) => guild.id));
-  const fallbackGuildId = guilds[0]?.id ?? "";
-  const guildId = [
-    form.guild_id,
+  return [formGuildId, ...candidates].find((id) => id && guildIds.has(id)) ?? guilds[0]?.id ?? "";
+}
+
+function hydrateGuardVerificationForm() {
+  const form = state.guard.verificationForm;
+  const guildId = guardHydrateGuildId("guardVerification", form, [
     state.guard.verificationSettings[0]?.guild_id,
     state.guard.verificationOptions?.guilds?.[0]?.id,
     state.guard.status.guilds?.[0]?.id,
-  ].find((id) => id && guildIds.has(id)) ?? fallbackGuildId;
+  ]);
   const savedForm = guardVerificationFormFromSettings(guildId);
   const preserveDirtyForm = isViewDirty("guardVerification") && form.guild_id === guildId;
   state.guard.savedVerificationForm = cloneState(savedForm);
@@ -8020,15 +9572,11 @@ function hydrateGuardVerificationForm() {
 
 function hydrateGuardInvitationForm() {
   const form = state.guard.invitationForm;
-  const guilds = guardConfigurableGuilds();
-  const guildIds = new Set(guilds.map((guild) => guild.id));
-  const fallbackGuildId = guilds[0]?.id ?? "";
-  const guildId = [
-    form.guild_id,
+  const guildId = guardHydrateGuildId("guardInvitation", form, [
     state.guard.invitationSettings[0]?.guild_id,
     state.guard.verificationForm.guild_id,
     state.guard.status.guilds?.[0]?.id,
-  ].find((id) => id && guildIds.has(id)) ?? fallbackGuildId;
+  ]);
   const savedForm = guardInvitationFormFromSettings(guildId);
   const preserveDirtyForm = isViewDirty("guardInvitation") && form.guild_id === guildId;
   state.guard.savedInvitationForm = cloneState(savedForm);
@@ -8038,17 +9586,46 @@ function hydrateGuardInvitationForm() {
   updateDirtyState("guardInvitation");
 }
 
+function hydrateGuardBotCheckForm() {
+  const form = state.guard.botCheckForm;
+  const guildId = guardHydrateGuildId("guardBotCheck", form, [
+    state.guard.botCheckSettings[0]?.guild_id,
+    state.guard.verificationForm.guild_id,
+    state.guard.status.guilds?.[0]?.id,
+  ]);
+  const savedForm = guardBotCheckFormFromSettings(guildId);
+  const preserveDirtyForm = isViewDirty("guardBotCheck") && form.guild_id === guildId;
+  state.guard.savedBotCheckForm = cloneState(savedForm);
+  if (!preserveDirtyForm) {
+    state.guard.botCheckForm = cloneState(savedForm);
+  }
+  updateDirtyState("guardBotCheck");
+}
+
+function hydrateGuardSecurityForm() {
+  const form = state.guard.securityForm;
+  const guildId = guardHydrateGuildId("guardSecurity", form, [
+    state.guard.securitySettings[0]?.guild_id,
+    state.guard.verificationForm.guild_id,
+    state.guard.verificationOptions?.guilds?.[0]?.id,
+    state.guard.status.guilds?.[0]?.id,
+  ]);
+  const savedForm = guardSecurityFormFromSettings(guildId);
+  const preserveDirtyForm = isViewDirty("guardSecurity") && form.guild_id === guildId;
+  state.guard.savedSecurityForm = cloneState(savedForm);
+  if (!preserveDirtyForm) {
+    state.guard.securityForm = cloneState(savedForm);
+  }
+  updateDirtyState("guardSecurity");
+}
+
 function hydrateGuardOperatorNoticesForm() {
   const form = state.guard.operatorNoticesForm;
-  const guilds = guardConfigurableGuilds();
-  const guildIds = new Set(guilds.map((guild) => guild.id));
-  const fallbackGuildId = guilds[0]?.id ?? "";
-  const guildId = [
-    form.guild_id,
+  const guildId = guardHydrateGuildId("guardOperatorNotices", form, [
     state.guard.operatorNoticesSettings[0]?.guild_id,
     state.guard.verificationForm.guild_id,
     state.guard.status.guilds?.[0]?.id,
-  ].find((id) => id && guildIds.has(id)) ?? fallbackGuildId;
+  ]);
   const savedForm = guardOperatorNoticesFormFromSettings(guildId);
   const preserveDirtyForm = isViewDirty("guardOperatorNotices") && form.guild_id === guildId;
   state.guard.savedOperatorNoticesForm = cloneState(savedForm);
@@ -8060,16 +9637,12 @@ function hydrateGuardOperatorNoticesForm() {
 
 function hydrateGuardModerationForm() {
   const form = state.guard.moderationForm;
-  const guilds = guardConfigurableGuilds();
-  const guildIds = new Set(guilds.map((guild) => guild.id));
-  const fallbackGuildId = guilds[0]?.id ?? "";
-  const guildId = [
-    form.guild_id,
+  const guildId = guardHydrateGuildId("guardModeration", form, [
     state.guard.moderationSettings[0]?.guild_id,
     state.guard.verificationForm.guild_id,
     state.guard.verificationOptions?.guilds?.[0]?.id,
     state.guard.status.guilds?.[0]?.id,
-  ].find((id) => id && guildIds.has(id)) ?? fallbackGuildId;
+  ]);
   const savedForm = guardModerationFormFromSettings(guildId);
   const preserveDirtyForm = isViewDirty("guardModeration") && form.guild_id === guildId;
   state.guard.savedModerationForm = cloneState(savedForm);
@@ -8081,16 +9654,12 @@ function hydrateGuardModerationForm() {
 
 function hydrateGuardLoggingForm() {
   const form = state.guard.loggingForm;
-  const guilds = guardConfigurableGuilds();
-  const guildIds = new Set(guilds.map((guild) => guild.id));
-  const fallbackGuildId = guilds[0]?.id ?? "";
-  const guildId = [
-    form.guild_id,
+  const guildId = guardHydrateGuildId("guardLogging", form, [
     state.guard.loggingSettings[0]?.guild_id,
     state.guard.verificationForm.guild_id,
     state.guard.verificationOptions?.guilds?.[0]?.id,
     state.guard.status.guilds?.[0]?.id,
-  ].find((id) => id && guildIds.has(id)) ?? fallbackGuildId;
+  ]);
   const savedForm = guardLoggingFormFromSettings(guildId);
   const preserveDirtyForm = isViewDirty("guardLogging") && form.guild_id === guildId;
   state.guard.savedLoggingForm = cloneState(savedForm);
@@ -8102,15 +9671,11 @@ function hydrateGuardLoggingForm() {
 
 function hydrateGuardRiskForm() {
   const form = state.guard.riskForm;
-  const guilds = guardConfigurableGuilds();
-  const guildIds = new Set(guilds.map((guild) => guild.id));
-  const fallbackGuildId = guilds[0]?.id ?? "";
-  const guildId = [
-    form.guild_id,
+  const guildId = guardHydrateGuildId("guardRisk", form, [
     state.guard.riskSettings[0]?.guild_id,
     state.guard.verificationForm.guild_id,
     state.guard.status.guilds?.[0]?.id,
-  ].find((id) => id && guildIds.has(id)) ?? fallbackGuildId;
+  ]);
   const savedForm = guardRiskFormFromSettings(guildId);
   const preserveDirtyForm = isViewDirty("guardRisk") && form.guild_id === guildId;
   state.guard.savedRiskForm = cloneState(savedForm);
@@ -8144,6 +9709,14 @@ function applyGuardRiskSettingsForGuild(guildId) {
   rememberSavedGuardRiskForm(guardRiskFormFromSettings(guildId));
 }
 
+function applyGuardBotCheckSettingsForGuild(guildId) {
+  rememberSavedGuardBotCheckForm(guardBotCheckFormFromSettings(guildId));
+}
+
+function applyGuardSecuritySettingsForGuild(guildId) {
+  rememberSavedGuardSecurityForm(guardSecurityFormFromSettings(guildId));
+}
+
 function syncGuardAuditGuildId(preferredGuildId = state.guard.auditGuildId) {
   const guilds = guardConfigurableGuilds();
   const guildIds = new Set(guilds.map((guild) => guild.id));
@@ -8158,6 +9731,8 @@ function syncGuardAuditGuildId(preferredGuildId = state.guard.auditGuildId) {
 function applyGuardSettingsForGuild(guildId) {
   state.guard.auditGuildId = String(guildId ?? "");
   applyGuardVerificationSettingsForGuild(guildId);
+  applyGuardBotCheckSettingsForGuild(guildId);
+  applyGuardSecuritySettingsForGuild(guildId);
   applyGuardInvitationSettingsForGuild(guildId);
   applyGuardOperatorNoticesSettingsForGuild(guildId);
   applyGuardModerationSettingsForGuild(guildId);
@@ -8204,7 +9779,8 @@ function renderGuardDashboard() {
         <div class="workspace-layout workspace-layout--guard">
           ${renderGuardFunctionSidebar()}
           <div class="workspace-main">
-            ${renderWorkspaceTitle(feature.label, pageTitle, feature.help, guardWorkspaceSteps(feature))}
+            ${renderWorkspaceTitle(pageTitle, feature.label, feature.help, guardWorkspaceSteps(feature), ["admin", "abuse-registry"].includes(feature.id) ? "shield" : "server")}
+            ${renderNextStepsPanel("guard")}
             ${renderGuardFeatureContent(feature)}
           </div>
         </div>
@@ -8231,6 +9807,12 @@ function renderGuardFeatureContent(feature) {
   if (feature?.id === "verification") {
     return renderGuardVerification();
   }
+  if (feature?.id === "bot-check") {
+    return renderGuardBotCheck();
+  }
+  if (feature?.id === "security") {
+    return renderGuardSecurity();
+  }
   if (feature?.id === "invitation") {
     return renderGuardInvitation();
   }
@@ -8256,10 +9838,13 @@ function renderGuardFeatureContent(feature) {
 }
 
 function renderGuardFunctionSidebar() {
+  const feature = activeGuardFeature();
+  const open = Boolean(state.functionPickerOpen);
   return `
-    <aside class="function-sidebar" aria-label="Guard機能メニュー">
-      <div class="function-sidebar__label">Guard機能</div>
-      <div class="function-sidebar__items" role="tablist" aria-label="Guard機能">
+    <aside class="function-sidebar ${open ? "function-sidebar--open" : ""}" aria-label="Guard機能メニュー">
+      ${renderFunctionPickerButton(feature, open, "guard-function-sidebar-items", `data-guard-feature="${escapeAttribute(feature.id)}"`)}
+      <div class="function-sidebar__label"><span class="rail-step" aria-hidden="true">2</span>設定する機能</div>
+      <div class="function-sidebar__items" id="guard-function-sidebar-items" role="tablist" aria-label="Guard機能">
         ${visibleGuardFeatures().map(renderGuardFunctionNavItem).join("")}
       </div>
     </aside>
@@ -8307,6 +9892,418 @@ function renderGuardInvitation() {
   `;
 }
 
+function renderGuardBotCheck() {
+  const form = normalizeGuardBotCheckForm(state.guard.botCheckForm);
+  const selectedGuild = activeGuardSelectedGuild();
+  const dirty = isViewDirty("guardBotCheck");
+  return `
+    ${renderGuardApiNotice()}
+    <section class="settings-panel guard-verification-panel" id="guard-bot-check-settings">
+      <div class="settings-panel__header">
+        <div class="panel-heading">${icon("bot")}<h2>新規BOTの承認</h2></div>
+        <div class="settings-panel__header-actions">
+          <span class="feature-status ${state.guard.source === "api" ? "feature-status--on" : ""}">${state.guard.source === "api" ? "設定可能" : "未接続"}</span>
+          <button class="icon-button icon-button--primary save-button ${dirty ? "save-button--dirty" : ""}" type="button" data-action="save-guard-bot-check-settings" data-save-view="guardBotCheck" ${state.guard.botCheckSaving ? "disabled" : ""}>
+            ${icon("save")}<span>${state.guard.botCheckSaving ? "保存中" : "変更を保存"}</span>
+          </button>
+        </div>
+      </div>
+      <div class="status-banner guard-privacy-note">
+        ${icon("shield")}<span>有効にすると、新しく参加したBOTを専用ロールで隔離し、指定人数のサーバー管理者がDMの同意ボタンを押すまでチャンネルを見られないようにします。アプリコマンドの利用権限はDiscordのサーバー連携設定で別途管理されます。</span>
+      </div>
+      ${selectedGuild ? `<p class="guard-inline-hint">対象サーバー: <strong>${escapeHtml(selectedGuild.name)}</strong></p>` : `<p class="guard-inline-hint">サーバー一覧から設定対象を選択してください。</p>`}
+      ${state.guard.botCheckError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.botCheckError)}</span></p>` : ""}
+      ${state.guard.botCheckMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.botCheckMessage)}</span></p>` : ""}
+      <form class="settings-grid guard-verification-form" data-guard-bot-check-form>
+        <div class="field guard-selected-server">
+          <span>選択中のサーバー</span>
+          <strong>${escapeHtml(selectedGuild?.name ?? "未選択")}</strong>
+          <small>${escapeHtml(selectedGuild?.id ?? "")}</small>
+        </div>
+        <label class="toggle-row guard-verification-toggle">
+          <input type="checkbox" data-guard-bot-check-field="enabled" ${form.enabled ? "checked" : ""} />
+          <span><strong>新しいBOTの承認を有効にする</strong><small>設定をOFFにすると、承認待ちBOTの隔離も解除します。</small></span>
+        </label>
+        <label class="field">
+          <span>必要な管理者の同意人数</span>
+          <input type="number" min="1" max="100" step="1" value="${escapeAttribute(form.required_approvals)}" data-guard-bot-check-field="required_approvals" />
+          <small>サーバー所有者またはAdministrator権限を持つ人が同意できます。</small>
+        </label>
+      </form>
+      <p class="guard-inline-hint">有効化にはGuardの「ロール管理」「チャンネル管理」「メンバーをキック」権限が必要です。Administratorやロール管理など強いサーバー権限を持つBOTは隔離できないため、承認後に再招待できるよう一時退出させます。設定変更にはサーバー所有者またはAdministrator権限が必要です。</p>
+    </section>
+  `;
+}
+
+function renderGuardSecurityChannelField(selectedValue, guild) {
+  const channels = guild?.text_channels ?? [];
+  if (!channels.length) {
+    const optionText = selectedValue ? `保存済み: ${selectedValue}` : "Guard APIに接続すると選択できます";
+    return `
+      <label class="field">
+        <span>セキュリティ通知チャンネル</span>
+        <select class="persistent-option-list" size="3" data-guard-security-field="alert_channel_id" disabled>
+          <option value="${escapeAttribute(selectedValue)}">${escapeHtml(optionText)}</option>
+        </select>
+        <small>Anti-Nuke・詐欺URL・自動レイドの警告を送るテキストチャンネルです。</small>
+      </label>
+    `;
+  }
+  return `
+    <label class="field">
+      <span>セキュリティ通知チャンネル</span>
+      <select ${renderPersistentOptionListAttributes(channels)} data-guard-security-field="alert_channel_id">
+        <option value="">未設定（モデレーションログ等へフォールバック）</option>
+        ${channels.map((channel) => `<option value="${escapeAttribute(channel.id)}" ${channel.id === selectedValue ? "selected" : ""}>#${escapeHtml(channel.name)}${channel.can_send_messages ? "" : "（送信権限なし）"}</option>`).join("")}
+      </select>
+      <small>Anti-Nuke・詐欺URL・自動レイドの警告と1クリック操作ボタンを送ります。</small>
+    </label>
+  `;
+}
+
+function renderGuardSecurityTrustedRolesField(selectedValues, guild, disabled = false) {
+  const roles = (guild?.roles ?? []).filter((role) => !role.managed);
+  const selectedIds = normalizeGuardSecuritySnowflakes(selectedValues);
+  const selectedSet = new Set(selectedIds);
+  const availableRoles = roles.filter((role) => !selectedSet.has(String(role.id)));
+  const selectedRows = selectedIds.map((roleId) => {
+    const role = (guild?.roles ?? []).find((item) => String(item.id) === roleId);
+    return {
+      id: roleId,
+      label: role ? `@${role.name}` : roleId,
+    };
+  });
+  return `
+    <div class="field guard-moderation-channel-field">
+      <span>常連・信頼ロール（自動緩和対象）</span>
+      ${roles.length
+        ? `
+          <select ${renderPersistentOptionListAttributes(availableRoles)} data-guard-security-field="trust.trusted_role_ids_add" ${disabled || !availableRoles.length ? "disabled" : ""}>
+            <option value="">${availableRoles.length ? "追加するロールを選択" : "追加できるロールはありません"}</option>
+            ${availableRoles.map((role) => `<option value="${escapeAttribute(role.id)}">@${escapeHtml(role.name)}</option>`).join("")}
+          </select>
+        `
+        : `
+          <select class="persistent-option-list" size="3" data-guard-security-field="trust.trusted_role_ids_add" disabled>
+            <option value="">${selectedIds.length ? `保存済み: ${selectedIds.join(", ")}` : "Guard APIに接続すると選択できます"}</option>
+          </select>
+        `}
+      <div class="guard-moderation-channel-list" role="list">
+        ${selectedRows.length
+          ? selectedRows.map((role) => `
+            <button class="guard-moderation-channel-chip" type="button" data-action="remove-guard-security-trusted-role" data-role-id="${escapeAttribute(role.id)}" title="信頼ロールから外す" ${disabled ? "disabled" : ""}>
+              <span>${escapeHtml(role.label)}</span>${icon("trash")}
+            </button>
+          `).join("")
+          : `<span class="guard-moderation-channel-empty">未設定（参加日数・ブースター・認証済みロールで自動判定されます）</span>`}
+      </div>
+      <small>このロールを持つメンバーは常連として扱い、スパム判定のしきい値を自動的に緩和します。</small>
+    </div>
+  `;
+}
+
+function renderGuardSecurity() {
+  const form = normalizeGuardSecurityForm(state.guard.securityForm);
+  const selectedGuild = guardSecuritySelectedGuild();
+  const dirty = isViewDirty("guardSecurity");
+  const dryRunActive = isGuardSecurityDryRunActive(form);
+  const saving = state.guard.securitySaving;
+  const apiReady = state.guard.source === "api" && state.guard.securityAvailable;
+  const activeCount = [
+    form.anti_nuke.enabled,
+    form.phishing.enabled,
+    form.raid_mode.enabled,
+    form.escalation.enabled,
+    form.trust.enabled,
+    form.backup.auto_snapshot_enabled,
+  ].filter(Boolean).length;
+
+  return `
+    ${renderGuardApiNotice()}
+    <section class="settings-panel guard-verification-panel guard-security-panel" id="guard-security-settings">
+      <div class="settings-panel__header">
+        <div class="panel-heading">${icon("shield")}<h2>総合セキュリティ</h2></div>
+        <div class="settings-panel__header-actions">
+          <span class="feature-status ${apiReady ? "feature-status--on" : ""}">${state.guard.source !== "api" ? "未接続" : state.guard.securityAvailable ? `有効 ${activeCount}/6` : "API未対応"}</span>
+          <button class="icon-button icon-button--primary save-button ${dirty ? "save-button--dirty" : ""}" type="button" data-action="save-guard-security-settings" data-save-view="guardSecurity" ${saving || !selectedGuild || !state.guard.securityAvailable ? "disabled" : ""}>
+            ${icon("save")}<span>${saving ? "保存中" : "変更を保存"}</span>
+          </button>
+        </div>
+      </div>
+      ${state.guard.source === "api" && !state.guard.securityAvailable ? `<p class="status-banner status-banner--error">${icon("alert")}<span>接続中のGuard APIが総合セキュリティ設定（/security/settings）にまだ対応していません。Guard側を最新バージョンへ更新して再起動してください。</span></p>` : ""}
+      <div class="status-banner guard-privacy-note">
+        ${icon("shield")}<span>日常の会話に支障を出さない設計です。まずは下のプリセットを1クリックして反映し、不安な場合は「24時間お試しモード（警告のみ）」を有効にして保存してください。Discord側の <code>/setup</code> や <code>/lockdown</code> ともリアルタイムで連動します。</span>
+      </div>
+      ${state.guard.securityError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.securityError)}</span></p>` : ""}
+      ${state.guard.securityMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.securityMessage)}</span></p>` : ""}
+      <form class="guard-moderation-form guard-security-form" data-guard-security-form>
+        <div class="guard-moderation-foundation-grid">
+          <article class="feature-card guard-moderation-card guard-security-quick-card">
+            <div class="feature-card__header">
+              <div class="panel-heading">${icon("shield")}<h2>1クリック簡単セットアップ</h2></div>
+              <span class="feature-status ${form.preset ? "feature-status--on" : ""}">${form.preset ? escapeHtml(GUARD_SECURITY_PRESETS.find((item) => item.id === form.preset)?.label ?? form.preset) : "カスタム"}</span>
+            </div>
+            <p class="guard-moderation-card__description">サーバー規模に合わせておすすめ設定を一括反映できます。既存の通知チャンネルやホワイトリストは保持されます。</p>
+            <div class="guard-security-presets">
+              ${GUARD_SECURITY_PRESETS.map((preset) => `
+                <button
+                  class="guard-security-preset-button ${form.preset === preset.id ? "guard-security-preset-button--active" : ""}"
+                  type="button"
+                  data-action="apply-guard-security-preset"
+                  data-guard-security-preset="${escapeAttribute(preset.id)}"
+                  ${saving || !selectedGuild ? "disabled" : ""}
+                >
+                  <strong>${escapeHtml(preset.label)}</strong>
+                  <small>${escapeHtml(preset.description)}</small>
+                </button>
+              `).join("")}
+            </div>
+            <div class="guard-security-dry-run-bar ${dryRunActive ? "guard-security-dry-run-bar--active" : ""}">
+              <div class="guard-security-dry-run-bar__copy">
+                <strong>${dryRunActive ? "24時間お試しモード（Dry-run）有効中" : "24時間お試しモード（Dry-run）"}</strong>
+                <small>${dryRunActive ? `${escapeHtml(formatDateTime(form.dry_run_until))} まで削除・タイムアウトを行わず、警告ログのみ記録します。` : "導入直後に誤爆がないか確認したい場合、24時間だけ実処置なしで警告ログのみ動作させられます。"}</small>
+              </div>
+              <button class="icon-button ${dryRunActive ? "icon-button--primary" : "icon-button--ghost"}" type="button" data-action="toggle-guard-security-dry-run" ${saving || !selectedGuild ? "disabled" : ""}>
+                ${icon("activity")}<span>${dryRunActive ? "お試しモードを終了" : "24時間お試しON"}</span>
+              </button>
+            </div>
+          </article>
+
+          <article class="feature-card guard-moderation-card">
+            <div class="feature-card__header">
+              <div class="panel-heading">${icon("bell")}<h2>対象サーバーと通知先</h2></div>
+            </div>
+            <p class="guard-moderation-card__description">セキュリティ警告や1クリック復旧ボタンを送信するチャンネルを指定します。</p>
+            <div class="settings-grid guard-moderation-card__fields guard-logging-card__fields">
+              <div class="field guard-selected-server">
+                <span>選択中のサーバー</span>
+                <strong>${escapeHtml(selectedGuild?.name ?? "サーバー一覧から選択してください")}</strong>
+                <small>${escapeHtml(selectedGuild?.id ?? "未選択")}</small>
+              </div>
+              ${renderGuardSecurityChannelField(form.alert_channel_id, selectedGuild)}
+            </div>
+          </article>
+        </div>
+
+        <div class="guard-moderation-grid">
+          <article class="feature-card guard-moderation-card">
+            <div class="feature-card__header">
+              <div class="panel-heading">${icon("lock")}<h2>サーバー破壊対策（Anti-Nuke）</h2></div>
+              <span class="feature-status ${form.anti_nuke.enabled ? "feature-status--on" : ""}">${form.anti_nuke.enabled ? "有効" : "無効"}</span>
+            </div>
+            <p class="guard-moderation-card__description">短時間での大量チャンネル削除・ロール削除・大量BAN/Kick・権限昇格・Webhook乱立を検知して即座に無力化します。サーバー所有者は常に保護対象外です。</p>
+            <div class="settings-grid guard-moderation-card__fields">
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="anti_nuke.enabled" ${form.anti_nuke.enabled ? "checked" : ""} />
+                <span><strong>Anti-Nukeを有効にする</strong><small>乗っ取りアカウントや暴走BOTによる破壊行為を自動阻止します。</small></span>
+              </label>
+              <label class="field">
+                <span>検知時の処置</span>
+                <select data-guard-security-field="anti_nuke.action" ${form.anti_nuke.enabled ? "" : "disabled"}>
+                  ${GUARD_SECURITY_ANTI_NUKE_ACTIONS.map((action) => `<option value="${escapeAttribute(action.id)}" ${action.id === form.anti_nuke.action ? "selected" : ""}>${escapeHtml(action.label)}</option>`).join("")}
+                </select>
+                <small>標準は危険権限ロールのみ剥奪（最も安全で誤爆しても復旧しやすい処置）です。</small>
+              </label>
+              <label class="field">
+                <span>監視ウィンドウ（秒）</span>
+                <input type="number" min="5" max="120" step="1" value="${escapeAttribute(form.anti_nuke.window_seconds)}" data-guard-security-field="anti_nuke.window_seconds" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                <small>この秒数内に上限回数へ達すると発動（5〜120秒）。</small>
+              </label>
+              <label class="field">
+                <span>チャンネル削除上限</span>
+                <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.channel_delete_limit)}" data-guard-security-field="anti_nuke.channel_delete_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+              </label>
+              <label class="field">
+                <span>ロール削除上限</span>
+                <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.role_delete_limit)}" data-guard-security-field="anti_nuke.role_delete_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+              </label>
+              <label class="field">
+                <span>連続BAN上限</span>
+                <input type="number" min="2" max="30" step="1" value="${escapeAttribute(form.anti_nuke.ban_limit)}" data-guard-security-field="anti_nuke.ban_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+              </label>
+              <label class="field">
+                <span>連続Kick上限</span>
+                <input type="number" min="2" max="30" step="1" value="${escapeAttribute(form.anti_nuke.kick_limit)}" data-guard-security-field="anti_nuke.kick_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+              </label>
+              <label class="field">
+                <span>Webhook大量作成上限</span>
+                <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.webhook_create_limit)}" data-guard-security-field="anti_nuke.webhook_create_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+              </label>
+              <label class="field">
+                <span>サーバー設定連続変更上限</span>
+                <input type="number" min="2" max="15" step="1" value="${escapeAttribute(form.anti_nuke.guild_update_limit)}" data-guard-security-field="anti_nuke.guild_update_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="anti_nuke.permission_escalation_guard" ${form.anti_nuke.permission_escalation_guard ? "checked" : ""} ${form.anti_nuke.enabled ? "" : "disabled"} />
+                <span><strong>権限昇格ガード</strong><small><code>@everyone</code> や既存ロールへの危険権限付与を検知・自動ロールバックします。</small></span>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="anti_nuke.webhook_abuse_guard" ${form.anti_nuke.webhook_abuse_guard ? "checked" : ""} ${form.anti_nuke.enabled ? "" : "disabled"} />
+                <span><strong>Webhook悪用ガード</strong><small>不正Webhookからの <code>@everyone</code> 連投を検知し自動削除します。</small></span>
+              </label>
+              <label class="field guard-moderation-channel-field">
+                <span>信頼する管理者ユーザーID（カンマ・改行区切り）</span>
+                <textarea class="guard-security-textarea" rows="2" placeholder="例: 123456789012345678" data-guard-security-field="anti_nuke.trusted_user_ids" ${form.anti_nuke.enabled ? "" : "disabled"}>${escapeHtml(form.anti_nuke.trusted_user_ids.join("\n"))}</textarea>
+                <small>大量整理を行う副管理者IDを登録するとAnti-Nukeから除外できます。</small>
+              </label>
+              <label class="field guard-moderation-channel-field">
+                <span>信頼する管理BOT ID（カンマ・改行区切り）</span>
+                <textarea class="guard-security-textarea" rows="2" placeholder="例: 234567890123456789" data-guard-security-field="anti_nuke.trusted_bot_ids" ${form.anti_nuke.enabled ? "" : "disabled"}>${escapeHtml(form.anti_nuke.trusted_bot_ids.join("\n"))}</textarea>
+                <small>チケットBOTなどチャンネルを頻繁に作成・削除する信頼済みBOTのIDを登録できます。</small>
+              </label>
+            </div>
+          </article>
+
+          <article class="feature-card guard-moderation-card">
+            <div class="feature-card__header">
+              <div class="panel-heading">${icon("alert")}<h2>詐欺URL・危険ファイル防御</h2></div>
+              <span class="feature-status ${form.phishing.enabled ? "feature-status--on" : ""}">${form.phishing.enabled ? "有効" : "無効"}</span>
+            </div>
+            <p class="guard-moderation-card__description">偽Discord/Steam/Nitroのなりすましドメイン、実行ファイル・偽装拡張子、乗っ取りアカウントによるマルチチャンネル拡散を自動ブロックします。</p>
+            <div class="settings-grid guard-moderation-card__fields">
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="phishing.enabled" ${form.phishing.enabled ? "checked" : ""} />
+                <span><strong>詐欺URL・危険ファイル防御を有効にする</strong><small>悪質なリンクやウイルス疑いファイルを即時削除します。</small></span>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="phishing.block_suspicious_domains" ${form.phishing.block_suspicious_domains ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
+                <span><strong>偽ドメイン・短縮詐欺リンクを検知</strong><small>偽装文字（IDN）やタイポスクワッティングを判定します。</small></span>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="phishing.block_malware_attachments" ${form.phishing.block_malware_attachments ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
+                <span><strong>危険ファイル添付をブロック</strong><small><code>.exe</code> / <code>.scr</code> / <code>.bat</code> / 二重拡張子などを削除します。</small></span>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="phishing.compromised_account_quarantine" ${form.phishing.compromised_account_quarantine ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
+                <span><strong>乗っ取りアカウントの自動隔離</strong><small>複数チャンネルへ同一スパムをばらまく乗っ取り被害者を短時間タイムアウトし、DMで復旧手順を案内します（BANしません）。</small></span>
+              </label>
+              <label class="field">
+                <span>乗っ取り隔離タイムアウト（分）</span>
+                <input type="number" min="5" max="1440" step="5" value="${escapeAttribute(form.phishing.quarantine_timeout_minutes)}" data-guard-security-field="phishing.quarantine_timeout_minutes" ${form.phishing.enabled && form.phishing.compromised_account_quarantine ? "" : "disabled"} />
+                <small>推奨60分（5〜1440分）。</small>
+              </label>
+              <label class="field guard-moderation-channel-field">
+                <span>許可ドメイン（ホワイトリスト／改行・カンマ区切り）</span>
+                <textarea class="guard-security-textarea" rows="3" placeholder="例: example.com&#10;my-community.jp" data-guard-security-field="phishing.whitelisted_domains" ${form.phishing.enabled ? "" : "disabled"}>${escapeHtml(form.phishing.whitelisted_domains.join("\n"))}</textarea>
+                <small>誤検知を防ぎたい自コミュニティのドメインなどを登録できます。</small>
+              </label>
+            </div>
+          </article>
+
+          <article class="feature-card guard-moderation-card">
+            <div class="feature-card__header">
+              <div class="panel-heading">${icon("activity")}<h2>自動レイド防御・なりすまし検知</h2></div>
+              <span class="feature-status ${form.raid_mode.enabled ? "feature-status--on" : ""}">${form.raid_mode.enabled ? "有効" : "無効"}</span>
+            </div>
+            <p class="guard-moderation-card__description">短時間の大量参加を検知するとDiscord公式のセキュリティアクション（招待・DM一時停止）を自動発動し、一定時間後に自動解除します。常連メンバーの会話は妨げません。</p>
+            <div class="settings-grid guard-moderation-card__fields">
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="raid_mode.enabled" ${form.raid_mode.enabled ? "checked" : ""} />
+                <span><strong>自動レイド防御を有効にする</strong><small>大量参加を検知したら自動で防衛モードへ移行します。</small></span>
+              </label>
+              <label class="field">
+                <span>発動参加人数（人）</span>
+                <input type="number" min="4" max="100" step="1" value="${escapeAttribute(form.raid_mode.join_threshold)}" data-guard-security-field="raid_mode.join_threshold" ${form.raid_mode.enabled ? "" : "disabled"} />
+                <small>指定秒数内にこの人数以上が参加すると発動（4〜100人）。</small>
+              </label>
+              <label class="field">
+                <span>参加計測ウィンドウ（秒）</span>
+                <input type="number" min="5" max="120" step="1" value="${escapeAttribute(form.raid_mode.window_seconds)}" data-guard-security-field="raid_mode.window_seconds" ${form.raid_mode.enabled ? "" : "disabled"} />
+                <small>標準15秒（5〜120秒）。</small>
+              </label>
+              <label class="field">
+                <span>防衛モード持続時間（分）</span>
+                <input type="number" min="3" max="120" step="1" value="${escapeAttribute(form.raid_mode.duration_minutes)}" data-guard-security-field="raid_mode.duration_minutes" ${form.raid_mode.enabled ? "" : "disabled"} />
+                <small>この時間経過後に自動で通常状態へ戻ります（3〜120分）。</small>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="raid_mode.use_incident_actions" ${form.raid_mode.use_incident_actions ? "checked" : ""} ${form.raid_mode.enabled ? "" : "disabled"} />
+                <span><strong>Discord公式セキュリティアクション連動</strong><small>招待とDMの一時停止をDiscordネイティブ機能で実行します。</small></span>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="raid_mode.auto_timeout_new_joins" ${form.raid_mode.auto_timeout_new_joins ? "checked" : ""} ${form.raid_mode.enabled ? "" : "disabled"} />
+                <span><strong>レイド中の新規参加者を短時間タイムアウト</strong><small>厳格運用向け。通常はOFFがおすすめです。</small></span>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="raid_mode.impersonation_guard" ${form.raid_mode.impersonation_guard ? "checked" : ""} />
+                <span><strong>管理者なりすまし検知</strong><small>サーバー所有者や管理者に酷似した名前での参加・名前変更を警告通知します。</small></span>
+              </label>
+            </div>
+          </article>
+
+          <article class="feature-card guard-moderation-card">
+            <div class="feature-card__header">
+              <div class="panel-heading">${icon("shield")}<h2>日常保護・段階処罰・構成バックアップ</h2></div>
+              <span class="feature-status ${form.trust.enabled ? "feature-status--on" : ""}">${form.trust.enabled ? "常連保護ON" : "常連保護OFF"}</span>
+            </div>
+            <p class="guard-moderation-card__description">普段から活動している常連メンバーの誤検知を防ぎつつ、繰り返される荒らしだけを段階的に抑止します。</p>
+            <div class="settings-grid guard-moderation-card__fields">
+              <div class="guard-security-subsection"><strong>常連メンバー自動緩和（Trust Level）</strong></div>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="trust.enabled" ${form.trust.enabled ? "checked" : ""} />
+                <span><strong>常連メンバーの誤爆防止を有効にする</strong><small>条件を満たすメンバーはモデレーション連投しきい値を自動緩和します。</small></span>
+              </label>
+              <label class="field">
+                <span>常連とみなす最低在籍日数（日）</span>
+                <input type="number" min="1" max="365" step="1" value="${escapeAttribute(form.trust.min_member_days)}" data-guard-security-field="trust.min_member_days" ${form.trust.enabled ? "" : "disabled"} />
+                <small>推奨7日（1〜365日）。</small>
+              </label>
+              <label class="field">
+                <span>しきい値の緩和倍率</span>
+                <input type="number" min="1.0" max="3.0" step="0.1" value="${escapeAttribute(form.trust.relax_multiplier)}" data-guard-security-field="trust.relax_multiplier" ${form.trust.enabled ? "" : "disabled"} />
+                <small>例: 1.5倍にすると常連の連投許容数が1.5倍になります（1.0〜3.0）。</small>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="trust.exempt_boosters" ${form.trust.exempt_boosters ? "checked" : ""} ${form.trust.enabled ? "" : "disabled"} />
+                <span><strong>サーバーブースターを常連扱い</strong><small>ブースト中のメンバーを自動的に緩和対象にします。</small></span>
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="trust.exempt_verified" ${form.trust.exempt_verified ? "checked" : ""} ${form.trust.enabled ? "" : "disabled"} />
+                <span><strong>Guard認証済みロール保持者を常連扱い</strong><small>認証ロールを持つメンバーを緩和対象にします。</small></span>
+              </label>
+              ${renderGuardSecurityTrustedRolesField(form.trust.trusted_role_ids, selectedGuild, !form.trust.enabled || saving)}
+
+              <div class="guard-security-subsection"><strong>段階的ストライク処罰（いきなりBANしない設計）</strong></div>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="escalation.enabled" ${form.escalation.enabled ? "checked" : ""} />
+                <span><strong>段階的タイムアウトを有効にする</strong><small>1回目: 削除のみ → 2〜4回目で段階的にタイムアウトします。</small></span>
+              </label>
+              <label class="field">
+                <span>違反カウントのリセット時間（時間）</span>
+                <input type="number" min="1" max="168" step="1" value="${escapeAttribute(form.escalation.decay_hours)}" data-guard-security-field="escalation.decay_hours" ${form.escalation.enabled ? "" : "disabled"} />
+                <small>推奨24時間（1〜168時間）。</small>
+              </label>
+              <label class="field">
+                <span>2回目タイムアウト（分）</span>
+                <input type="number" min="1" max="1440" step="1" value="${escapeAttribute(form.escalation.strike2_timeout_minutes)}" data-guard-security-field="escalation.strike2_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
+              </label>
+              <label class="field">
+                <span>3回目タイムアウト（分）</span>
+                <input type="number" min="5" max="10080" step="5" value="${escapeAttribute(form.escalation.strike3_timeout_minutes)}" data-guard-security-field="escalation.strike3_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
+              </label>
+              <label class="field">
+                <span>4回目以降タイムアウト（分）</span>
+                <input type="number" min="15" max="40320" step="15" value="${escapeAttribute(form.escalation.strike4_timeout_minutes)}" data-guard-security-field="escalation.strike4_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
+              </label>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="escalation.notify_user_dm" ${form.escalation.notify_user_dm ? "checked" : ""} ${form.escalation.enabled ? "" : "disabled"} />
+                <span><strong>処置時にユーザーへDM通知</strong><small>理由と解除予定を丁寧に通知します。</small></span>
+              </label>
+
+              <div class="guard-security-subsection"><strong>サーバー構成の自動バックアップ</strong></div>
+              <label class="toggle-row guard-verification-toggle">
+                <input type="checkbox" data-guard-security-field="backup.auto_snapshot_enabled" ${form.backup.auto_snapshot_enabled ? "checked" : ""} />
+                <span><strong>構成スナップショットを自動保存する</strong><small>チャンネル・ロール構成を定期記録し、万一の際に Discord 側の <code>/backup restore</code> で欠損を復旧できます。</small></span>
+              </label>
+            </div>
+          </article>
+        </div>
+      </form>
+      ${state.guard.verificationOptionsError ? `<p class="guard-inline-hint">チャンネルとロール候補を読み込めませんでした: ${escapeHtml(state.guard.verificationOptionsError)}</p>` : ""}
+    </section>
+  `;
+}
+
 function renderGuardFunctionNavItem(feature) {
   const active = activeGuardFeature().id === feature.id;
   return `
@@ -8325,38 +10322,65 @@ function renderGuardFunctionNavItem(feature) {
 function renderGuardGuildList() {
   const guilds = guardConfigurableGuilds();
   const installableGuilds = guardInstallableGuilds();
+  const unconfirmedGuilds = guardUnconfirmedGuilds();
+  const presence = guardPresenceAvailability();
+  // 参加状態が未確定のサーバーが無ければ、「未導入 0件」は確定している。
+  const installableKnown = presence.complete || unconfirmedGuilds.length === 0;
   const selectedGuild = activeGuardSelectedGuild();
   const guildListExpanded = !state.guildListCollapsed;
+  const listUnavailable = guildListUnavailable();
   return `
     <aside class="guild-list ${state.guildListCollapsed ? "guild-list--collapsed" : ""}" aria-label="Guardサーバー">
       <div class="guild-list__header">
         <div class="panel-heading">
-          ${icon("server")}<h2>設定するサーバー</h2>
+          <h2><span class="rail-step" aria-hidden="true">1</span>設定するサーバー</h2>
         </div>
-        <button class="guild-list__toggle" type="button" data-action="toggle-guild-list" aria-expanded="${guildListExpanded}" aria-controls="guard-guild-list-body">
-          <span>${guildListExpanded ? "閉じる" : "開く"}</span>${icon(guildListExpanded ? "chevronUp" : "chevronDown")}
-        </button>
       </div>
-      <div class="guild-list__mobile-summary">
-        <span>選択中</span>
-        <strong>${escapeHtml(selectedGuild?.name ?? "サーバー未選択")}</strong>
-        <small>設定可能 ${guilds.length} / BOT未導入 ${installableGuilds.length}</small>
-      </div>
+      ${renderGuildSwitcher({
+        iconHtml: selectedGuild ? renderGuardGuildIcon(selectedGuild) : "",
+        name: selectedGuild?.name ?? "サーバー未選択",
+        meta: listUnavailable
+          ? "サーバー一覧を取得できていません"
+          : `設定できるサーバー ${guilds.length}件${installableKnown ? (installableGuilds.length ? `・BOT未導入 ${installableGuilds.length}件` : "") : "・BOT未導入は確認中"}${unconfirmedGuilds.length ? `・要再確認 ${unconfirmedGuilds.length}件` : ""}`,
+        expanded: guildListExpanded,
+        controlsId: "guard-guild-list-body",
+      })}
+      ${renderGuildListStatus("guard")}
       <div class="guild-list__body" id="guard-guild-list-body">
-        ${renderGuildSection(
-          "設定可能",
-          guilds.length,
-          guilds.length > 0
-            ? guilds.map(renderGuardSelectableGuild).join("")
-            : `<div class="empty-state">Guard BOT導入済みで管理権限があるサーバーがありません。</div>`,
-        )}
-        ${renderGuildSection(
-          "BOT未導入",
-          installableGuilds.length,
-          installableGuilds.length > 0
-            ? installableGuilds.map(renderInstallableGuild).join("")
-            : `<div class="empty-state">導入待ちのサーバーはありません。</div>`,
-        )}
+        ${listUnavailable ? renderGuildListUnavailable() : `
+          ${renderGuildSection(
+            "設定可能",
+            guilds.length,
+            guilds.length > 0
+              ? guilds.map(renderGuardSelectableGuild).join("")
+              : `<div class="empty-state">${escapeHtml(
+                  installableGuilds.length
+                    ? "Guard BOTを導入したサーバーがまだありません。「BOT未導入」から招待し、導入後に「一覧を再確認」を押してください。"
+                    : unconfirmedGuilds.length
+                      ? "Guard BOTの参加状態を確認できたサーバーがありません。少し待ってから「一覧を再確認」を押してください。"
+                      : "Guard BOT導入済みで管理権限があるサーバーがありません。",
+                )}</div>`,
+          )}
+          ${renderGuildSection(
+            "BOT未導入",
+            installableGuilds.length,
+            installableGuilds.length > 0
+              ? installableGuilds.map((guild) => renderInstallableGuild(guild, "guard")).join("")
+              : `<div class="empty-state">${escapeHtml(
+                  installableKnown
+                    ? "導入待ちのサーバーはありません。"
+                    : "Guard BOTの参加状態を確認できていないため、未導入とは判定していません。",
+                )}</div>`,
+          )}
+          ${unconfirmedGuilds.length > 0
+            ? renderGuildSection(
+                "参加状態を確認できません",
+                unconfirmedGuilds.length,
+                unconfirmedGuilds.map((guild) => renderUnknownBotGuild(guild, "guard")).join(""),
+                { hint: `${guardPresenceUnavailableMessage(presence.reason)}未導入とは限りません。`, tone: "warn" },
+              )
+            : ""}
+        `}
       </div>
     </aside>
   `;
@@ -8364,14 +10388,15 @@ function renderGuardGuildList() {
 
 function renderGuardSelectableGuild(guild) {
   const active = activeGuardSelectedGuild()?.id === guild.id;
+  const held = guildListHeldFor("guard", guild.id);
   return `
-    <button class="guild-row ${active ? "guild-row--selected" : ""}" type="button" data-guard-guild-id="${escapeAttribute(guild.id)}">
+    <button class="guild-row ${active ? "guild-row--selected" : ""} ${held ? "guild-row--held" : ""}" type="button" data-guard-guild-id="${escapeAttribute(guild.id)}">
       ${renderGuardGuildIcon(guild)}
       <span class="guild-row__body">
         <span class="guild-row__name">${escapeHtml(guild.name)}</span>
-        <span class="guild-row__meta">${escapeHtml(guardGuildMeta(guild))}</span>
+        <span class="guild-row__meta">${escapeHtml(held ? "前回の確認結果で表示中 / 再確認が必要" : guardGuildMeta(guild))}</span>
       </span>
-      ${icon("shield", "Guard設定対象")}
+      ${held ? icon("alert", "最新の状態を確認できていません") : icon("shield", "Guard設定対象")}
     </button>
   `;
 }
@@ -8613,7 +10638,7 @@ function renderGuardVerification() {
         </div>
       </div>
       <div class="status-banner guard-privacy-note">
-        ${icon("shield")}<span>サーバーごとに認証ボタン、ログチャンネル、付与ロール、同一端末検知時の処置を設定します。</span>
+        ${icon("shield")}<span>認証ボタン、ログチャンネル、付与ロール、重複検知時の処置を設定します。同じブラウザーの保存情報を共有すると、別の人のアカウントも一致する場合があります。保存情報を消した場合や別のブラウザーでは検知できません。</span>
       </div>
       ${state.guard.verificationError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.verificationError)}</span></p>` : ""}
       ${state.guard.verificationMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.verificationMessage)}</span></p>` : ""}
@@ -8627,7 +10652,7 @@ function renderGuardVerification() {
         ${renderGuardVerificationChannelField("log_channel_id", "ログチャンネル", form.log_channel_id, selectedGuild)}
         ${renderGuardVerificationRoleField(form.role_id, selectedGuild)}
         <label class="field">
-          <span>重複検知時の処置</span>
+          <span>同じブラウザーで複数アカウントを認証した時の処置</span>
           <select data-guard-verification-field="duplicate_action">
             ${GUARD_DUPLICATE_ACTIONS.map((action) => `<option value="${escapeAttribute(action.id)}" ${action.id === form.duplicate_action ? "selected" : ""}>${escapeHtml(action.label)}</option>`).join("")}
           </select>
@@ -8661,6 +10686,9 @@ function renderGuardModeration() {
         <div class="panel-heading">${icon("shield")}<h2>荒らし対策</h2></div>
         <div class="settings-panel__header-actions">
           <span class="feature-status ${state.guard.source === "api" ? "feature-status--on" : ""}">${state.guard.source === "api" ? "設定可能" : "未接続"}</span>
+          <button class="icon-button icon-button--ghost" type="button" data-action="apply-guard-moderation-recommended" ${state.guard.moderationSaving || !selectedGuild ? "disabled" : ""}>
+            ${icon("shield")}<span>おすすめ保護を一括ON</span>
+          </button>
           <button class="icon-button icon-button--primary save-button ${dirty ? "save-button--dirty" : ""}" type="button" data-action="save-guard-moderation-settings" data-save-view="guardModeration" ${state.guard.moderationSaving ? "disabled" : ""}>
             ${icon("save")}<span>${state.guard.moderationSaving ? "保存中" : "変更を保存"}</span>
           </button>
@@ -9205,6 +11233,14 @@ function guardRiskSelectedGuild() {
   return guardConfigurableGuilds().find((guild) => guild.id === state.guard.riskForm.guild_id) ?? null;
 }
 
+function guardBotCheckSelectedGuild() {
+  return guardConfigurableGuilds().find((guild) => guild.id === state.guard.botCheckForm.guild_id) ?? null;
+}
+
+function guardSecuritySelectedGuild() {
+  return guardConfigurableGuilds().find((guild) => guild.id === state.guard.securityForm.guild_id) ?? null;
+}
+
 function activeGuardSelectedGuild() {
   const featureId = activeGuardFeature().id;
   if (featureId === "audit-log") {
@@ -9215,6 +11251,12 @@ function activeGuardSelectedGuild() {
   }
   if (featureId === "invitation") {
     return guardInvitationSelectedGuild();
+  }
+  if (featureId === "bot-check") {
+    return guardBotCheckSelectedGuild();
+  }
+  if (featureId === "security") {
+    return guardSecuritySelectedGuild();
   }
   if (featureId === "operator-notices") {
     return guardOperatorNoticesSelectedGuild();
@@ -9241,8 +11283,55 @@ function guardConfigurableGuilds() {
     .map((guild) => mergeGuardGuild(guild, guardGuildsById.get(String(guild?.id ?? ""))));
 }
 
+// Guard BOTの参加状態を「未導入」と言い切れるのは、Guard APIから完全なサーバー一覧を取得できたときだけ。
+// 通信失敗・読み込み中・BOT未接続・不完全な応答では、一覧に無いサーバーを「確認できません」として扱う。
+function guardPresenceAvailability() {
+  if (!state.user || !getAuthToken()) {
+    return { complete: false, reason: "auth" };
+  }
+  if (!state.guard.apiBase) {
+    return { complete: false, reason: "not-configured" };
+  }
+  if (state.guard.source === "api-error") {
+    return { complete: false, reason: "api-error" };
+  }
+  if (state.guard.source !== "api" || !state.guard.hasLoadedApiSettings) {
+    return { complete: false, reason: state.guard.loading || state.guard.inFlight ? "loading" : "unavailable" };
+  }
+  const options = state.guard.verificationOptions;
+  if (state.guard.verificationOptionsError || !options) {
+    return { complete: false, reason: "options-error" };
+  }
+  if (!options.guilds_complete) {
+    return { complete: false, reason: "options-incomplete" };
+  }
+  if (!options.bot_connected) {
+    return { complete: false, reason: "bot-disconnected" };
+  }
+  return { complete: true, reason: null };
+}
+
+function guardPresenceUnavailableMessage(reason) {
+  return {
+    "not-configured": "Guard APIの接続先が未設定のため、Guard BOTの参加状態を確認できません。",
+    "api-error": "Guard APIに接続できないため、Guard BOTの参加状態を確認できません。",
+    loading: "Guard BOTの参加状態を読み込み中です。",
+    "options-error": "Guardからサーバー情報を取得できなかったため、一部のサーバーの参加状態を確認できません。",
+    "options-incomplete": "Guardから受け取ったサーバー情報が不完全なため、一部のサーバーの参加状態を確認できません。",
+    "bot-disconnected": "Guard BOTがDiscordに接続していないため、参加状態を確認できません。",
+  }[reason] ?? "Guard BOTの参加状態をまだ確認できていません。";
+}
+
+function guardUnconfirmedGuilds() {
+  if (!state.user || !getAuthToken() || state.guilds.length === 0 || guardPresenceAvailability().complete) {
+    return [];
+  }
+  const guardGuildIds = new Set(guardLiveGuilds().map((guild) => guild.id));
+  return state.guilds.filter((guild) => guild.can_manage && !guardGuildIds.has(String(guild?.id ?? "")));
+}
+
 function guardInstallableGuilds() {
-  if (!state.user || !getAuthToken() || state.guilds.length === 0) {
+  if (!state.user || !getAuthToken() || state.guilds.length === 0 || !guardPresenceAvailability().complete) {
     return [];
   }
   const guardGuildIds = new Set(guardLiveGuilds().map((guild) => guild.id));
@@ -9297,9 +11386,11 @@ function saveGuardApiBase() {
     state.guard.verificationError = validationMessage;
     state.guard.moderationError = validationMessage;
     state.guard.loggingError = validationMessage;
+    state.guard.securityError = validationMessage;
     state.guard.verificationMessage = null;
     state.guard.moderationMessage = null;
     state.guard.loggingMessage = null;
+    state.guard.securityMessage = null;
     render();
     return;
   }
@@ -9309,11 +11400,13 @@ function saveGuardApiBase() {
   state.guard.verificationError = null;
   state.guard.moderationError = null;
   state.guard.loggingError = null;
+  state.guard.securityError = null;
   state.guard.verificationMessage = value
     ? "Guard API URLを保存しました。"
     : "Guard API URLをクリアしました。";
   state.guard.moderationMessage = state.guard.verificationMessage;
   state.guard.loggingMessage = state.guard.verificationMessage;
+  state.guard.securityMessage = state.guard.verificationMessage;
   try {
     if (value) {
       localStorage.setItem(GUARD_API_BASE_STORAGE_KEY, value);
@@ -9339,9 +11432,11 @@ function clearGuardApiBase() {
   state.guard.verificationError = null;
   state.guard.moderationError = null;
   state.guard.loggingError = null;
+  state.guard.securityError = null;
   state.guard.verificationMessage = "Guard API URLをクリアしました。";
   state.guard.moderationMessage = "Guard API URLをクリアしました。";
   state.guard.loggingMessage = "Guard API URLをクリアしました。";
+  state.guard.securityMessage = "Guard API URLをクリアしました。";
   try {
     localStorage.removeItem(GUARD_API_BASE_STORAGE_KEY);
   } catch {
@@ -9441,7 +11536,32 @@ async function saveGuardVerificationSettings() {
     saved = guardSessionIsCurrent(guardSession);
   } catch (error) {
     if (guardSessionIsCurrent(guardSession)) {
-      state.guard.verificationError = error instanceof Error ? error.message : String(error);
+      const persistedSettings = isObject(error?.payload?.settings)
+        ? normalizeGuardVerificationSettings([error.payload.settings])[0]
+        : null;
+      if (persistedSettings?.guild_id === form.guild_id) {
+        state.guard.verificationSettings = [
+          ...state.guard.verificationSettings.filter((item) => item.guild_id !== form.guild_id),
+          persistedSettings,
+        ];
+        if (
+          JSON.stringify(normalizeGuardVerificationForm(state.guard.verificationForm))
+          === JSON.stringify(form)
+        ) {
+          rememberSavedGuardVerificationForm(persistedSettings);
+        }
+        const panel = isObject(error.payload.panel) ? error.payload.panel : {};
+        const panelMessage = String(panel.message ?? error.message ?? "").trim();
+        state.guard.verificationError = null;
+        state.guard.verificationMessage = error.payload.persistence_status === "committed"
+          ? guardCommittedSettingsNotice(error)
+          : panelMessage
+            ? `認証設定は保存しました。認証ボタンの設置は未完了です: ${panelMessage}`
+            : "認証設定は保存しました。認証ボタンの設置状態を確認してください。";
+        saved = true;
+      } else {
+        state.guard.verificationError = error instanceof Error ? error.message : String(error);
+      }
     }
   } finally {
     if (guardSessionIsCurrent(guardSession)) {
@@ -9465,6 +11585,279 @@ function updateGuardInvitationField(target, options = { renderAfter: true }) {
   if (options.renderAfter) {
     render();
   }
+}
+
+function updateGuardBotCheckField(target, options = { renderAfter: true }) {
+  if (state.guard.botCheckSaving) return;
+  const field = target.dataset.guardBotCheckField;
+  if (!field || !["enabled", "required_approvals"].includes(field)) return;
+  const value = target instanceof HTMLInputElement && target.type === "checkbox" ? target.checked : target.value;
+  state.guard.botCheckForm = normalizeGuardBotCheckForm({
+    ...state.guard.botCheckForm,
+    [field]: value,
+  });
+  state.guard.botCheckError = null;
+  state.guard.botCheckMessage = null;
+  updateDirtyState("guardBotCheck");
+  if (options.renderAfter) render();
+}
+
+function updateGuardSecurityField(target, options = { renderAfter: true }) {
+  if (state.guard.securitySaving) return;
+  const fieldPath = String(target.dataset.guardSecurityField ?? "").trim();
+  if (!fieldPath) return;
+
+  const form = cloneState(normalizeGuardSecurityForm(state.guard.securityForm));
+  if (fieldPath === "trust.trusted_role_ids_add") {
+    const roleId = String(target.value ?? "").trim();
+    if (/^\d+$/.test(roleId) && !form.trust.trusted_role_ids.includes(roleId)) {
+      form.trust.trusted_role_ids = normalizeGuardSecuritySnowflakes([...form.trust.trusted_role_ids, roleId]);
+      state.guard.securityForm = normalizeGuardSecurityForm(form);
+      state.guard.securityError = null;
+      state.guard.securityMessage = null;
+      updateDirtyState("guardSecurity");
+    }
+    if (options.renderAfter) render();
+    return;
+  }
+
+  const rawValue = target instanceof HTMLInputElement && target.type === "checkbox"
+    ? target.checked
+    : target.value;
+
+  if (fieldPath === "alert_channel_id") {
+    form.alert_channel_id = String(rawValue ?? "").trim();
+  } else {
+    const parts = fieldPath.split(".");
+    if (parts.length !== 2) return;
+    const [section, key] = parts;
+    if (!isObject(form[section]) || !(key in form[section])) return;
+    form[section][key] = rawValue;
+  }
+
+  state.guard.securityForm = normalizeGuardSecurityForm(form);
+  state.guard.securityError = null;
+  state.guard.securityMessage = null;
+  updateDirtyState("guardSecurity");
+  if (options.renderAfter) render();
+}
+
+function removeGuardSecurityTrustedRole(roleId) {
+  if (state.guard.securitySaving) return;
+  const normalizedRoleId = String(roleId ?? "").trim();
+  if (!normalizedRoleId) return;
+  const form = cloneState(normalizeGuardSecurityForm(state.guard.securityForm));
+  form.trust.trusted_role_ids = form.trust.trusted_role_ids.filter((item) => item !== normalizedRoleId);
+  state.guard.securityForm = normalizeGuardSecurityForm(form);
+  state.guard.securityError = null;
+  state.guard.securityMessage = null;
+  updateDirtyState("guardSecurity");
+  render();
+}
+
+function applyGuardSecurityPreset(preset) {
+  if (state.guard.securitySaving) return;
+  const current = normalizeGuardSecurityForm(state.guard.securityForm);
+  const presetMeta = GUARD_SECURITY_PRESETS.find((item) => item.id === preset);
+  if (!presetMeta) return;
+  state.guard.securityForm = buildGuardSecurityPresetForm(current.guild_id, presetMeta.id, current);
+  state.guard.securityError = null;
+  state.guard.securityMessage = `「${presetMeta.label}」プリセットを反映しました。「変更を保存」を押すと適用されます。`;
+  updateDirtyState("guardSecurity");
+  render();
+}
+
+function toggleGuardSecurityDryRun() {
+  if (state.guard.securitySaving) return;
+  const form = cloneState(normalizeGuardSecurityForm(state.guard.securityForm));
+  if (isGuardSecurityDryRunActive(form)) {
+    form.dry_run_until = null;
+    state.guard.securityMessage = "24時間お試しモードをOFFにしました。「変更を保存」を押すと本番運用へ切り替わります。";
+  } else {
+    form.dry_run_until = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    state.guard.securityMessage = "24時間お試しモード（警告ログのみ・実処置なし）をONにしました。「変更を保存」を押すと適用されます。";
+  }
+  state.guard.securityForm = normalizeGuardSecurityForm(form);
+  state.guard.securityError = null;
+  updateDirtyState("guardSecurity");
+  render();
+}
+
+async function saveGuardSecuritySettings() {
+  if (!state.guard.apiBase) {
+    state.guard.securityError = "Guard APIに接続できません。";
+    render();
+    return false;
+  }
+  const guardSession = captureGuardSessionIdentity();
+  if (!guardSession) {
+    state.guard.securityError = "ログインが必要です。";
+    render();
+    return false;
+  }
+  const form = normalizeGuardSecurityForm(state.guard.securityForm);
+  if (!form.guild_id) {
+    state.guard.securityError = "設定するサーバーを選択してください。";
+    render();
+    return false;
+  }
+  state.guard.securitySaving = true;
+  state.guard.securityError = null;
+  state.guard.securityMessage = null;
+  render();
+
+  let saved = false;
+  try {
+    const payload = await guardFetchJson(guardApiUrl("/security/settings"), {
+      method: "POST",
+      body: JSON.stringify({ settings: form }),
+    });
+    if (!guardSessionIsCurrent(guardSession)) return false;
+    state.guard.mutationGeneration += 1;
+    state.guard.securityAvailable = true;
+    const settings = normalizeGuardSecuritySettings([payload?.settings])[0] ?? form;
+    state.guard.securitySettings = [
+      ...state.guard.securitySettings.filter((item) => item.guild_id !== form.guild_id),
+      settings,
+    ];
+    if (state.guard.securityForm.guild_id === form.guild_id) rememberSavedGuardSecurityForm(settings);
+    invalidateAuditLogs("guard", form.guild_id);
+    clearPendingNavigation();
+    state.guard.securityMessage = "総合セキュリティ設定を保存しました。";
+    saved = guardSessionIsCurrent(guardSession);
+  } catch (error) {
+    if (guardSessionIsCurrent(guardSession)) {
+      const committedNotice = guardCommittedSettingsNotice(error);
+      const committed = isObject(error?.payload?.settings)
+        ? normalizeGuardSecuritySettings([error.payload.settings])[0]
+        : null;
+      if (committed?.guild_id === form.guild_id && committedNotice) {
+        state.guard.securitySettings = replaceGuardGuildSettings(state.guard.securitySettings, form.guild_id, committed);
+        if (state.guard.securityForm.guild_id === form.guild_id) rememberSavedGuardSecurityForm(committed);
+        state.guard.mutationGeneration += 1;
+        invalidateAuditLogs("guard", form.guild_id);
+        clearPendingNavigation();
+        state.guard.securityError = null;
+        state.guard.securityMessage = committedNotice;
+        saved = true;
+      } else {
+        state.guard.securityError = error instanceof Error ? error.message : String(error);
+      }
+    }
+  } finally {
+    if (guardSessionIsCurrent(guardSession)) {
+      state.guard.securitySaving = false;
+      render();
+    }
+  }
+  return saved;
+}
+
+function applyGuardModerationRecommendedPreset() {
+  if (state.guard.moderationSaving) return;
+  const form = normalizeGuardModerationForm(state.guard.moderationForm);
+  if (!form.guild_id) {
+    state.guard.moderationError = "設定するサーバーを選択してください。";
+    render();
+    return;
+  }
+  GUARD_MODERATION_RECOMMENDED_FEATURE_IDS.forEach((featureId) => {
+    const currentFeature = normalizeGuardModerationFeatureSettings(featureId, form.features[featureId]);
+    form.features[featureId] = normalizeGuardModerationFeatureSettings(featureId, {
+      ...currentFeature,
+      enabled: true,
+      level: "medium",
+      action: "delete",
+    });
+  });
+  state.guard.moderationForm = form;
+  state.guard.moderationError = null;
+  state.guard.moderationMessage = "おすすめ保護（スパム・連投・リンクなど8項目／標準・メッセージ削除）を反映しました。「変更を保存」を押すと適用されます。";
+  updateDirtyState("guardModeration");
+  render();
+}
+
+async function saveGuardBotCheckSettings() {
+  if (!state.guard.apiBase) {
+    state.guard.botCheckError = "Guard APIに接続できません。";
+    render();
+    return false;
+  }
+  const guardSession = captureGuardSessionIdentity();
+  if (!guardSession) {
+    state.guard.botCheckError = "ログインが必要です。";
+    render();
+    return false;
+  }
+  const form = normalizeGuardBotCheckForm(state.guard.botCheckForm);
+  if (!form.guild_id) {
+    state.guard.botCheckError = "設定するサーバーを選択してください。";
+    render();
+    return false;
+  }
+  state.guard.botCheckSaving = true;
+  state.guard.botCheckError = null;
+  state.guard.botCheckMessage = null;
+  render();
+
+  let saved = false;
+  try {
+    const payload = await guardFetchJson(guardApiUrl("/bot-check/settings"), {
+      method: "POST",
+      body: JSON.stringify({ settings: form }),
+    });
+    if (!guardSessionIsCurrent(guardSession)) return false;
+    state.guard.mutationGeneration += 1;
+    const settings = normalizeGuardBotCheckSettings([payload?.settings])[0] ?? form;
+    state.guard.botCheckSettings = [
+      ...state.guard.botCheckSettings.filter((item) => item.guild_id !== form.guild_id),
+      settings,
+    ];
+    if (state.guard.botCheckForm.guild_id === form.guild_id) rememberSavedGuardBotCheckForm(settings);
+    invalidateAuditLogs("guard", form.guild_id);
+    clearPendingNavigation();
+    state.guard.botCheckMessage = payload?.release_queued
+      ? "設定を保存しました。承認待ちBOTの隔離解除をGuardへ依頼しました。"
+      : payload?.release_pending
+        ? "設定をOFFにしました。Guardの次回接続時に承認待ちBOTの隔離を解除します。"
+        : payload?.retry_queued
+          ? "設定を保存しました。隔離に失敗したBOTの再確認をGuardへ依頼しました。"
+        : "設定を保存しました。";
+    saved = guardSessionIsCurrent(guardSession);
+  } catch (error) {
+    if (guardSessionIsCurrent(guardSession)) {
+      const committedNotice = guardCommittedSettingsNotice(error);
+      const committed = isObject(error?.payload?.settings)
+        ? normalizeGuardBotCheckSettings([error.payload.settings])[0]
+        : null;
+      if (committed?.guild_id === form.guild_id && committedNotice) {
+        state.guard.botCheckSettings = replaceGuardGuildSettings(state.guard.botCheckSettings, form.guild_id, committed);
+        if (state.guard.botCheckForm.guild_id === form.guild_id) rememberSavedGuardBotCheckForm(committed);
+        state.guard.mutationGeneration += 1;
+        invalidateAuditLogs("guard", form.guild_id);
+        clearPendingNavigation();
+        state.guard.botCheckError = null;
+        const releaseNotice = error.payload?.release_queued
+          ? "承認待ちBOTの隔離解除をGuardへ依頼しました。"
+          : error.payload?.release_pending
+            ? "Guardの次回接続時に承認待ちBOTの隔離を解除します。"
+            : "";
+        const retryNotice = error.payload?.retry_queued
+          ? "隔離に失敗したBOTの再確認をGuardへ依頼しました。"
+          : "";
+        state.guard.botCheckMessage = [committedNotice, releaseNotice, retryNotice].filter(Boolean).join(" ");
+        saved = true;
+      } else {
+        state.guard.botCheckError = error instanceof Error ? error.message : String(error);
+      }
+    }
+  } finally {
+    if (guardSessionIsCurrent(guardSession)) {
+      state.guard.botCheckSaving = false;
+      render();
+    }
+  }
+  return saved;
 }
 
 function updateGuardOperatorNoticesField(target, options = { renderAfter: true }) {
@@ -9530,7 +11923,22 @@ async function saveGuardInvitationSettings() {
     saved = guardSessionIsCurrent(guardSession);
   } catch (error) {
     if (guardSessionIsCurrent(guardSession)) {
-      state.guard.invitationError = error instanceof Error ? error.message : String(error);
+      const committedNotice = guardCommittedSettingsNotice(error);
+      const committed = isObject(error?.payload?.settings)
+        ? normalizeGuardInvitationSettings([error.payload.settings])[0]
+        : null;
+      if (committed?.guild_id === form.guild_id && committedNotice) {
+        state.guard.invitationSettings = replaceGuardGuildSettings(state.guard.invitationSettings, form.guild_id, committed);
+        if (state.guard.invitationForm.guild_id === form.guild_id) rememberSavedGuardInvitationForm(committed);
+        state.guard.mutationGeneration += 1;
+        invalidateAuditLogs("guard", form.guild_id);
+        clearPendingNavigation();
+        state.guard.invitationError = null;
+        state.guard.invitationMessage = committedNotice;
+        saved = true;
+      } else {
+        state.guard.invitationError = error instanceof Error ? error.message : String(error);
+      }
     }
   } finally {
     if (guardSessionIsCurrent(guardSession)) {
@@ -9589,7 +11997,22 @@ async function saveGuardOperatorNoticesSettings() {
     saved = guardSessionIsCurrent(guardSession);
   } catch (error) {
     if (guardSessionIsCurrent(guardSession)) {
-      state.guard.operatorNoticesError = error instanceof Error ? error.message : String(error);
+      const committedNotice = guardCommittedSettingsNotice(error);
+      const committed = isObject(error?.payload?.settings)
+        ? normalizeGuardOperatorNoticesSettings([error.payload.settings])[0]
+        : null;
+      if (committed?.guild_id === form.guild_id && committedNotice) {
+        state.guard.operatorNoticesSettings = replaceGuardGuildSettings(state.guard.operatorNoticesSettings, form.guild_id, committed);
+        if (state.guard.operatorNoticesForm.guild_id === form.guild_id) rememberSavedGuardOperatorNoticesForm(committed);
+        state.guard.mutationGeneration += 1;
+        invalidateAuditLogs("guard", form.guild_id);
+        clearPendingNavigation();
+        state.guard.operatorNoticesError = null;
+        state.guard.operatorNoticesMessage = committedNotice;
+        saved = true;
+      } else {
+        state.guard.operatorNoticesError = error instanceof Error ? error.message : String(error);
+      }
     }
   } finally {
     if (guardSessionIsCurrent(guardSession)) {
@@ -9809,7 +12232,22 @@ async function saveGuardModerationSettings() {
     saved = guardSessionIsCurrent(guardSession);
   } catch (error) {
     if (guardSessionIsCurrent(guardSession)) {
-      state.guard.moderationError = error instanceof Error ? error.message : String(error);
+      const committedNotice = guardCommittedSettingsNotice(error);
+      const committed = isObject(error?.payload?.settings)
+        ? normalizeGuardModerationSettings([error.payload.settings])[0]
+        : null;
+      if (committed?.guild_id === form.guild_id && committedNotice) {
+        state.guard.moderationSettings = replaceGuardGuildSettings(state.guard.moderationSettings, form.guild_id, committed);
+        if (state.guard.moderationForm.guild_id === form.guild_id) rememberSavedGuardModerationForm(committed);
+        state.guard.mutationGeneration += 1;
+        invalidateAuditLogs("guard", form.guild_id);
+        clearPendingNavigation();
+        state.guard.moderationError = null;
+        state.guard.moderationMessage = committedNotice;
+        saved = true;
+      } else {
+        state.guard.moderationError = error instanceof Error ? error.message : String(error);
+      }
     }
   } finally {
     if (guardSessionIsCurrent(guardSession)) {
@@ -9886,7 +12324,22 @@ async function saveGuardLoggingSettings() {
     saved = guardSessionIsCurrent(guardSession);
   } catch (error) {
     if (guardSessionIsCurrent(guardSession)) {
-      state.guard.loggingError = error instanceof Error ? error.message : String(error);
+      const committedNotice = guardCommittedSettingsNotice(error);
+      const committed = isObject(error?.payload?.settings)
+        ? normalizeGuardLoggingSettings([error.payload.settings])[0]
+        : null;
+      if (committed?.guild_id === form.guild_id && committedNotice) {
+        state.guard.loggingSettings = replaceGuardGuildSettings(state.guard.loggingSettings, form.guild_id, committed);
+        if (state.guard.loggingForm.guild_id === form.guild_id) rememberSavedGuardLoggingForm(committed);
+        state.guard.mutationGeneration += 1;
+        invalidateAuditLogs("guard", form.guild_id);
+        clearPendingNavigation();
+        state.guard.loggingError = null;
+        state.guard.loggingMessage = committedNotice;
+        saved = true;
+      } else {
+        state.guard.loggingError = error instanceof Error ? error.message : String(error);
+      }
     }
   } finally {
     if (guardSessionIsCurrent(guardSession)) {
@@ -9943,7 +12396,22 @@ async function saveGuardRiskSettings() {
     saved = guardSessionIsCurrent(guardSession);
   } catch (error) {
     if (guardSessionIsCurrent(guardSession)) {
-      state.guard.riskError = error instanceof Error ? error.message : String(error);
+      const committedNotice = guardCommittedSettingsNotice(error);
+      const committed = isObject(error?.payload?.settings)
+        ? normalizeGuardRiskSettings([error.payload.settings])[0]
+        : null;
+      if (committed?.guild_id === form.guild_id && committedNotice) {
+        state.guard.riskSettings = replaceGuardGuildSettings(state.guard.riskSettings, form.guild_id, committed);
+        if (state.guard.riskForm.guild_id === form.guild_id) rememberSavedGuardRiskForm(committed);
+        state.guard.mutationGeneration += 1;
+        invalidateAuditLogs("guard", form.guild_id);
+        clearPendingNavigation();
+        state.guard.riskError = null;
+        state.guard.riskMessage = committedNotice;
+        saved = true;
+      } else {
+        state.guard.riskError = error instanceof Error ? error.message : String(error);
+      }
     }
   } finally {
     if (guardSessionIsCurrent(guardSession)) {
@@ -10137,7 +12605,7 @@ function renderGuardAbuseRegistry() {
         <button class="icon-button icon-button--ghost" type="button" data-action="refresh-guard-abuse-registry" ${registry.loading ? "disabled" : ""}>${icon("refresh")}<span>${registry.loading ? "読込中" : "更新"}</span></button>
       </div>
       <div class="status-banner guard-privacy-note">
-        ${icon("shield")}<span>報告だけでは全体拒否になりません。Guard管理者が承認したIDと、Guard認証で同一ブラウザインスタンスが確定一致したIDだけが拒否対象になります。</span>
+        ${icon("shield")}<span>報告だけでは全体拒否になりません。Guard管理者が承認したIDや、登録済みのブラウザー情報と一致したアカウントが拒否対象になる場合があります。同じブラウザーで認証したIDの自動関連付けは、Guardの設定に従います。</span>
       </div>
       <p class="guard-inline-hint">端末識別情報や非公開の照合値は、この画面には表示されません。誤りがある場合は各案件から異議申し立てができます。</p>
       ${registry.error ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(registry.error)}</span></p>` : ""}
@@ -10233,7 +12701,7 @@ function guardRegisteredIdentityLabel(linkType) {
   return ({
     primary: "登録対象",
     manual_alt: "管理者が承認した別アカウント",
-    verified_device_alt: "Guard認証の端末確定一致",
+    verified_device_alt: "同じブラウザーで認証",
   })[linkType] ?? "関連アカウント";
 }
 function renderGuardRegisteredUsers(registry) {
@@ -10265,10 +12733,10 @@ function renderGuardAbuseAdminPanel() {
       ${registry.error ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(registry.error)}</span></p>` : ""}
       ${registry.message ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(registry.message)}</span></p>` : ""}
       ${registry.loading && !registry.loaded ? `<div class="empty-state">荒らし登録を読み込んでいます…</div>` : !registry.is_owner ? `<div class="empty-state">Guard管理者権限を確認できませんでした。</div>` : `
-        ${registry.auto_link_verified_devices_enabled ? `<div class="status-banner guard-privacy-note">${icon("shield")}<span>Guard認証の同一ブラウザインスタンスによる確定一致は、登録済みユーザーへ自動で関連付けます。端末構成が似ているだけの推測一致は自動登録しません。</span></div>` : ""}
+        ${registry.auto_link_verified_devices_enabled ? `<div class="status-banner guard-privacy-note">${icon("shield")}<span>同じブラウザーの保存情報で認証したアカウントは自動で関連付けます。ブラウザーを共有している別の人も一致する場合があります。保存情報を消した場合や別のブラウザーでは検知できません。</span></div>` : ""}
         <article class="feature-card guard-registry-direct">
           <div class="feature-card__header"><div class="panel-heading">${icon("lock")}<h2>ユーザーIDから直接登録</h2></div></div>
-          <p>申請を作成せず、入力したDiscordユーザーIDを拒否対象へ登録します。Guard認証で同一端末が確定一致している別アカウントも自動で関連付けます。</p>
+          <p>申請を作成せず、入力したDiscordユーザーIDを拒否対象へ登録します。${registry.auto_link_verified_devices_enabled ? "同じブラウザーで認証したアカウントも自動で関連付けます。" : "アカウントの自動関連付けは無効ですが、登録済みのブラウザー情報との一致による拒否は行われる場合があります。"}</p>
           <form class="guard-registry-direct-form" data-guard-abuse-direct-form>
             <label class="field"><span>DiscordユーザーID</span><input name="subject_user_id" inputmode="numeric" pattern="[0-9]{15,22}" required placeholder="123456789012345678" /></label>
             <button class="icon-button icon-button--primary" type="submit" ${registry.saving || !sourceGuild ? "disabled" : ""}>${icon("shield")}<span>直接登録</span></button>
@@ -10305,7 +12773,7 @@ function renderGuardAbuseCaseCard(item, registry) {
       <p>${escapeHtml(item.reason_text || "説明なし")}</p>
       ${evidence ? `<details><summary>証拠 ${item.evidence.length}件</summary><ul>${evidence}</ul></details>` : ""}
       ${manualApprovedAltIds.length ? `<p><strong>管理者承認の別アカウント:</strong> ${manualApprovedAltIds.map(escapeHtml).join(", ")}</p>` : ""}
-      ${item.verified_device_alt_user_ids.length ? `<p><strong>認証端末の確定一致:</strong> ${item.verified_device_alt_user_ids.map(escapeHtml).join(", ")}</p>` : ""}
+      ${item.verified_device_alt_user_ids.length ? `<p><strong>同じブラウザーで認証:</strong> ${item.verified_device_alt_user_ids.map(escapeHtml).join(", ")}</p>` : ""}
       ${item.status === "pending" && item.reported_alt_user_ids.length ? `<p><strong>報告された別アカウント:</strong> ${item.reported_alt_user_ids.map(escapeHtml).join(", ")}</p>` : ""}
       ${item.review_reason ? `<p class="guard-inline-hint">審査理由: ${escapeHtml(item.review_reason)}</p>` : ""}
       ${registry.is_owner ? renderGuardAbuseOwnerCaseActions(item, registry) : ""}
@@ -10319,8 +12787,8 @@ function renderGuardAbuseOwnerCaseActions(item, registry) {
   return `
     <div class="guard-registry-review" data-case-id="${escapeAttribute(item.id)}">
       <label class="field"><span>判断理由</span><input data-registry-review-reason="${escapeAttribute(item.id)}" maxlength="1000" placeholder="承認・却下・取消の根拠" /></label>
-      ${item.status === "pending" ? `${item.reported_alt_user_ids.length ? `<fieldset class="field guard-registry-alt-approval"><legend>承認する別アカウント</legend><small>報告されたIDを確認し、関連を承認できるものだけ選択してください。初期状態では選択されません。</small>${item.reported_alt_user_ids.map((id) => `<label class="guard-registry-confirm"><input type="checkbox" value="${escapeAttribute(id)}" data-registry-approved-alt="${escapeAttribute(item.id)}" /> ${escapeHtml(id)}</label>`).join("")}</fieldset>` : ""}<p class="guard-inline-hint">承認すると、Guard認証で同一ブラウザインスタンスが確定一致したIDも自動で関連付けます。</p><label class="field"><span>有効期限（任意）</span><input type="datetime-local" data-registry-expires-at="${escapeAttribute(item.id)}" /></label><div class="feature-card__actions"><button class="icon-button icon-button--primary" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="approve" ${registry.saving ? "disabled" : ""}>承認</button><button class="icon-button icon-button--ghost" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="reject" ${registry.saving ? "disabled" : ""}>却下</button></div>` : ""}
-      ${item.status === "approved" ? `<div class="feature-card__actions"><button class="icon-button icon-button--ghost" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="revoke" ${registry.saving ? "disabled" : ""}>登録を取り消す</button></div><label class="field"><span>追加する別アカウントID</span><input data-registry-alt-id="${escapeAttribute(item.id)}" inputmode="numeric" placeholder="DiscordユーザーID" /></label><div class="feature-card__actions"><button class="icon-button icon-button--ghost" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="add_alt">別アカウントを追加</button></div>${item.approved_alt_user_ids.map((id) => `<button class="guard-moderation-channel-chip" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="remove_alt" data-alt-id="${escapeAttribute(id)}" title="${verifiedDeviceAltIds.has(id) ? "認証端末の確定一致を解除して除外" : "管理者承認の関連付けを解除"}"><span>${verifiedDeviceAltIds.has(id) ? "認証一致 · " : ""}${escapeHtml(id)}</span>${icon("trash")}</button>`).join("")}` : ""}
+      ${item.status === "pending" ? `${item.reported_alt_user_ids.length ? `<fieldset class="field guard-registry-alt-approval"><legend>承認する別アカウント</legend><small>報告されたIDを確認し、関連を承認できるものだけ選択してください。初期状態では選択されません。</small>${item.reported_alt_user_ids.map((id) => `<label class="guard-registry-confirm"><input type="checkbox" value="${escapeAttribute(id)}" data-registry-approved-alt="${escapeAttribute(item.id)}" /> ${escapeHtml(id)}</label>`).join("")}</fieldset>` : ""}<p class="guard-inline-hint">${registry.auto_link_verified_devices_enabled ? "承認すると、同じブラウザーで認証したアカウントも自動で関連付けます。" : "アカウントの自動関連付けが無効でも、登録済みのブラウザー情報と一致すると拒否対象になる場合があります。"}共有ブラウザーでは別の人も一致する場合があります。</p><label class="field"><span>有効期限（任意）</span><input type="datetime-local" data-registry-expires-at="${escapeAttribute(item.id)}" /></label><div class="feature-card__actions"><button class="icon-button icon-button--primary" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="approve" ${registry.saving ? "disabled" : ""}>承認</button><button class="icon-button icon-button--ghost" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="reject" ${registry.saving ? "disabled" : ""}>却下</button></div>` : ""}
+      ${item.status === "approved" ? `<div class="feature-card__actions"><button class="icon-button icon-button--ghost" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="revoke" ${registry.saving ? "disabled" : ""}>登録を取り消す</button></div><label class="field"><span>追加する別アカウントID</span><input data-registry-alt-id="${escapeAttribute(item.id)}" inputmode="numeric" placeholder="DiscordユーザーID" /></label><div class="feature-card__actions"><button class="icon-button icon-button--ghost" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="add_alt">別アカウントを追加</button></div>${item.approved_alt_user_ids.map((id) => `<button class="guard-moderation-channel-chip" type="button" data-action="review-guard-abuse-case" data-case-id="${escapeAttribute(item.id)}" data-review-action="remove_alt" data-alt-id="${escapeAttribute(id)}" title="${verifiedDeviceAltIds.has(id) ? "ブラウザーの一致による関連付けを解除して除外" : "管理者承認の関連付けを解除"}"><span>${verifiedDeviceAltIds.has(id) ? "認証一致 · " : ""}${escapeHtml(id)}</span>${icon("trash")}</button>`).join("")}` : ""}
     </div>
   `;
 }
@@ -10388,7 +12856,7 @@ async function directRegisterGuardAbuseUser(formElement) {
     source_guild_id: sourceGuild.id,
     subject_user_id: subjectUserId,
     idempotency_key: guardRegistryIdempotencyKey("direct"),
-  }, `${subjectUserId} を直接登録しました。認証端末の確定一致は自動連携されます。`);
+  }, `${subjectUserId} を直接登録しました。`);
   if (saved) {
     formElement.reset();
   }
@@ -10895,13 +13363,33 @@ function activeSettingsView() {
 }
 
 function renderFunctionSidebar() {
+  const page = activeSettingsPage();
+  const open = Boolean(state.functionPickerOpen);
   return `
-    <aside class="function-sidebar" aria-label="機能メニュー">
-      <div class="function-sidebar__label">サーバー設定</div>
-      <div class="function-sidebar__items" role="tablist" aria-label="設定ページ">
+    <aside class="function-sidebar ${open ? "function-sidebar--open" : ""}" aria-label="機能メニュー">
+      ${renderFunctionPickerButton(page, open, "function-sidebar-items", `data-tab="${escapeAttribute(page.id)}"`)}
+      <div class="function-sidebar__label"><span class="rail-step" aria-hidden="true">2</span>設定する機能</div>
+      <div class="function-sidebar__items" id="function-sidebar-items" role="tablist" aria-label="設定ページ">
         ${visibleSettingsPages().map(renderFunctionNavItem).join("")}
       </div>
     </aside>
+  `;
+}
+
+// スマホでは機能一覧を畳み、今の機能を大きなボタンで見せる。押すと一覧が開く。
+// stickerAttribute は色分け用（data-tab / data-guard-feature と同じ値）で、ボタン自体の動作には使わない。
+function renderFunctionPickerButton(item, open, controlsId, stickerAttribute) {
+  const stickerData = stickerAttribute.replace(/^data-(tab|guard-feature)=/, "data-sticker-$1=");
+  return `
+    <button class="function-sidebar__current" type="button" data-action="toggle-function-picker" aria-expanded="${open}" aria-controls="${escapeAttribute(controlsId)}" ${stickerData}>
+      <span class="rail-step" aria-hidden="true">2</span>
+      ${icon(item.icon)}
+      <span class="function-sidebar__current-copy">
+        <small>設定する機能</small>
+        <strong>${escapeHtml(item.label)}</strong>
+      </span>
+      <span class="guild-switcher__action">${open ? "閉じる" : "変更"}${icon(open ? "chevronUp" : "chevronDown")}</span>
+    </button>
   `;
 }
 
@@ -10921,81 +13409,244 @@ function renderFunctionNavItem(page) {
 }
 
 function renderGuildList() {
-  const manageableGuilds = state.guilds.filter((guild) => guild.bot_present && guild.can_manage);
-  const installableGuilds = state.guilds.filter((guild) => !guild.bot_present && guild.can_manage);
+  const manageableGuilds = state.guilds.filter(oneGuildConfigurable);
+  const installableGuilds = state.guilds.filter(oneGuildInstallable);
+  const unknownGuilds = state.guilds.filter(oneGuildUnknown);
   const guild = selectedGuild();
   const guildListExpanded = !state.guildListCollapsed;
+  const listUnavailable = guildListUnavailable();
   return `
     <aside class="guild-list ${state.guildListCollapsed ? "guild-list--collapsed" : ""}" aria-label="Discordサーバー">
       <div class="guild-list__header">
         <div class="panel-heading">
-          ${icon("server")}<h2>設定するサーバー</h2>
+          <h2><span class="rail-step" aria-hidden="true">1</span>設定するサーバー</h2>
         </div>
-        <button class="guild-list__toggle" type="button" data-action="toggle-guild-list" aria-expanded="${guildListExpanded}" aria-controls="guild-list-body">
-          <span>${guildListExpanded ? "閉じる" : "開く"}</span>${icon(guildListExpanded ? "chevronUp" : "chevronDown")}
-        </button>
       </div>
-      <div class="guild-list__mobile-summary">
-        <span>選択中</span>
-        <strong>${escapeHtml(guild?.name ?? "サーバー未選択")}</strong>
-        <small>設定可能 ${manageableGuilds.length} / BOT未導入 ${installableGuilds.length}</small>
-      </div>
+      ${renderGuildSwitcher({
+        iconHtml: guild ? renderGuildIcon(guild) : "",
+        name: guild?.name ?? "サーバー未選択",
+        meta: listUnavailable
+          ? "サーバー一覧を取得できていません"
+          : `設定できるサーバー ${manageableGuilds.length}件${installableGuilds.length ? `・BOT未導入 ${installableGuilds.length}件` : ""}${unknownGuilds.length ? `・要再確認 ${unknownGuilds.length}件` : ""}`,
+        expanded: guildListExpanded,
+        controlsId: "guild-list-body",
+      })}
+      ${renderGuildListStatus("one")}
       <div class="guild-list__body" id="guild-list-body">
-        ${renderGuildSection(
-          "設定可能",
-          manageableGuilds.length,
-          manageableGuilds.length > 0
-            ? manageableGuilds.map(renderManageableGuild).join("")
-            : `<div class="empty-state">BOTが入っていて管理権限があるサーバーがありません。</div>`,
-        )}
-        ${renderGuildSection(
-          "BOT未導入",
-          installableGuilds.length,
-          installableGuilds.length > 0
-            ? installableGuilds.map(renderInstallableGuild).join("")
-            : `<div class="empty-state">導入待ちのサーバーはありません。</div>`,
-        )}
+        ${listUnavailable ? renderGuildListUnavailable() : `
+          ${renderGuildSection(
+            "設定可能",
+            manageableGuilds.length,
+            manageableGuilds.length > 0
+              ? manageableGuilds.map(renderManageableGuild).join("")
+              : `<div class="empty-state">${escapeHtml(
+                  installableGuilds.length
+                    ? "BOTを導入したサーバーがまだありません。「BOT未導入」から招待し、導入後に「一覧を再確認」を押してください。"
+                    : unknownGuilds.length
+                      ? "BOTの参加状態を確認できたサーバーがありません。少し待ってから「一覧を再確認」を押してください。"
+                      : "BOTが入っていて管理権限があるサーバーがありません。",
+                )}</div>`,
+          )}
+          ${renderGuildSection(
+            "BOT未導入",
+            installableGuilds.length,
+            installableGuilds.length > 0
+              ? installableGuilds.map((item) => renderInstallableGuild(item, "one")).join("")
+              : `<div class="empty-state">導入待ちのサーバーはありません。</div>`,
+          )}
+          ${unknownGuilds.length > 0
+            ? renderGuildSection(
+                "参加状態を確認できません",
+                unknownGuilds.length,
+                unknownGuilds.map((item) => renderUnknownBotGuild(item, "one")).join(""),
+                { hint: "BOTの参加状態を一時的に確認できませんでした。未導入とは限りません。少し待ってから再確認してください。", tone: "warn" },
+              )
+            : ""}
+        `}
       </div>
     </aside>
   `;
 }
 
-function renderGuildSection(title, count, body) {
+// タブレット・スマホでは一覧を畳み、選択中のサーバーを大きなボタンで見せる。押すと一覧が開く。
+function renderGuildSwitcher({ iconHtml, name, meta, expanded, controlsId }) {
   return `
-    <section class="guild-section">
+    <button class="guild-switcher" type="button" data-action="toggle-guild-list" aria-expanded="${expanded}" aria-controls="${escapeAttribute(controlsId)}">
+      <span class="rail-step" aria-hidden="true">1</span>
+      ${iconHtml || `<span class="guild-row__icon guild-row__icon--fallback" aria-hidden="true">?</span>`}
+      <span class="guild-switcher__copy">
+        <small>設定するサーバー</small>
+        <strong>${escapeHtml(name)}</strong>
+        <span>${escapeHtml(meta)}</span>
+      </span>
+      <span class="guild-switcher__action">${expanded ? "閉じる" : "変更"}${icon(expanded ? "chevronUp" : "chevronDown")}</span>
+    </button>
+  `;
+}
+
+function renderGuildSection(title, count, body, options = {}) {
+  const tone = options.tone ? ` guild-section--${escapeAttribute(options.tone)}` : "";
+  return `
+    <section class="guild-section${tone}">
       <div class="guild-section__title">
         <span>${title}</span>
         <strong>${count}</strong>
       </div>
+      ${options.hint ? `<p class="guild-section__hint">${escapeHtml(options.hint)}</p>` : ""}
       <div class="guild-list__items">${body}</div>
     </section>
   `;
 }
 
 function renderManageableGuild(guild) {
+  const held = guildListHeldFor("one", guild.id);
   return `
-    <button class="guild-row ${state.selectedGuildId === guild.id ? "guild-row--selected" : ""}" type="button" data-guild-id="${escapeAttribute(guild.id)}">
+    <button class="guild-row ${state.selectedGuildId === guild.id ? "guild-row--selected" : ""} ${held ? "guild-row--held" : ""}" type="button" data-guild-id="${escapeAttribute(guild.id)}" ${state.saving ? "disabled" : ""}>
       ${renderGuildIcon(guild)}
       <span class="guild-row__body">
         <span class="guild-row__name">${escapeHtml(guild.name)}</span>
-        <span class="guild-row__meta">BOT導入済み / 管理権限あり</span>
+        <span class="guild-row__meta">${held ? "前回の確認結果で表示中 / 再確認が必要" : "BOT導入済み / 管理権限あり"}</span>
       </span>
-      ${icon("shield", "管理者権限あり")}
+      ${held ? icon("alert", "最新の状態を確認できていません") : icon("shield", "管理者権限あり")}
     </button>
   `;
 }
 
-function renderInstallableGuild(guild) {
+function renderInstallableGuild(guild, product = state.activeProduct) {
+  const inviteUrl = safeBotInviteUrl(guild.bot_invite_url);
+  const pending = state.guildList.pendingInvite;
+  const invitePending = Boolean(pending && pending.product === product && pending.guildId === guild.id);
+  if (!inviteUrl) {
+    return `
+      <div class="guild-row guild-row--invite guild-row--invite-unavailable">
+        ${renderGuildIcon(guild)}
+        <span class="guild-row__body">
+          <span class="guild-row__name">${escapeHtml(guild.name)}</span>
+          <span class="guild-row__meta">招待リンクを取得できませんでした。一覧を再確認してください</span>
+        </span>
+        <span class="guild-row__invite guild-row__invite--disabled" aria-hidden="true">${icon("alert")}</span>
+      </div>
+    `;
+  }
   return `
-    <a class="guild-row guild-row--invite" href="${escapeAttribute(guild.bot_invite_url ?? "#")}" target="_blank" rel="noreferrer">
+    <a class="guild-row guild-row--invite ${invitePending ? "guild-row--invite-pending" : ""}" href="${escapeAttribute(inviteUrl)}" target="_blank" rel="noopener noreferrer" data-bot-invite-guild-id="${escapeAttribute(guild.id)}" data-bot-invite-product="${escapeAttribute(product)}" title="${escapeAttribute(`${guild.name}にBOTを招待（新しいタブで開きます）`)}">
       ${renderGuildIcon(guild)}
       <span class="guild-row__body">
         <span class="guild-row__name">${escapeHtml(guild.name)}</span>
-        <span class="guild-row__meta">管理権限あり / BOT導入が必要</span>
+        <span class="guild-row__meta">${invitePending ? "招待ページを開きました / 完了後にこの画面へ戻ると再確認します" : "管理権限あり / BOT導入が必要"}</span>
       </span>
-      <span class="guild-row__invite" aria-label="BOTを導入">${icon("external")}</span>
+      <span class="guild-row__invite">${icon("plus")}<span>招待</span></span>
     </a>
   `;
+}
+
+function renderUnknownBotGuild(guild, product = state.activeProduct) {
+  const botLabel = product === "guard" ? "Guard BOT" : "BOT";
+  return `
+    <div class="guild-row guild-row--unknown" aria-label="${escapeAttribute(`${guild.name}の${botLabel}参加状態を確認できません（未導入とは限りません）`)}">
+      ${renderGuildIcon(guild)}
+      <span class="guild-row__body">
+        <span class="guild-row__name">${escapeHtml(guild.name)}</span>
+        <span class="guild-row__meta">管理権限あり / ${escapeHtml(botLabel)}の参加状態を確認できません</span>
+      </span>
+      <span class="guild-row__state" aria-hidden="true">${icon("info")}</span>
+    </div>
+  `;
+}
+
+function renderGuildListUnavailable() {
+  return `
+    <div class="empty-state guild-list__unavailable" role="alert">
+      ${escapeHtml("サーバー一覧を取得できなかったため、設定できるサーバーとBOTの導入状況を表示できません。上の「一覧を再確認」から再取得してください。")}
+    </div>
+  `;
+}
+
+function renderGuildListStatus(product) {
+  const model = guildListStatusModel(product);
+  const checking = state.guildList.loading;
+  const iconName = { error: "alert", warn: "alert", success: "success", info: checking ? "refresh" : "info" }[model.tone] ?? "info";
+  const checkedLabel = state.guildList.checkedAt ? `最終確認 ${formatTimeOnly(state.guildList.checkedAt)}` : "未確認";
+  return `
+    <div class="guild-list__status guild-list__status--${escapeAttribute(model.tone)} ${checking ? "guild-list__status--busy" : ""}" role="status" aria-live="polite">
+      <p class="guild-list__status-text">
+        ${icon(iconName)}
+        <span>
+          ${escapeHtml(model.message)}
+          ${model.detail ? `<small class="guild-list__status-detail">${escapeHtml(model.detail)}</small>` : ""}
+        </span>
+      </p>
+      <div class="guild-list__status-footer">
+        <small class="guild-list__status-time">${escapeHtml(checkedLabel)}</small>
+        <button class="guild-list__recheck" type="button" data-action="refresh-guild-list" ${model.busy ? "disabled" : ""} ${checking ? 'aria-busy="true"' : ""}>
+          ${icon("refresh")}<span>${checking ? "確認中" : model.busy ? "読み込み中" : "一覧を再確認"}</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function guildListStatusModel(product) {
+  const list = state.guildList;
+  const busy = guildListRefreshBusy(product);
+  if (list.loading) {
+    return { tone: "info", busy: true, message: "サーバー一覧とBOTの参加状態を確認しています。" };
+  }
+  if (list.error) {
+    return {
+      tone: "error",
+      busy,
+      message: state.guilds.length
+        ? "サーバー一覧を更新できませんでした。前回取得した内容を表示しています。"
+        : "サーバー一覧を取得できませんでした。",
+      detail: list.error,
+    };
+  }
+  if (list.heldGuildId && list.heldProduct === product) {
+    const name = list.heldGuildName || "選択中のサーバー";
+    if (list.heldReason === "unsaved") {
+      return {
+        tone: "warn",
+        busy,
+        message: hasUnsavedChanges()
+          ? `未保存の変更があるため、「${name}」は前回の状態のまま表示しています。保存または破棄してから再確認してください。`
+          : `「${name}」の最新状態の反映を保留しています。再確認すると反映します。`,
+      };
+    }
+    return {
+      tone: "warn",
+      busy,
+      message: `「${name}」のBOT参加状態を今回は確認できなかったため、前回確認できた状態で表示しています。`,
+    };
+  }
+  if (list.notice && list.notice.product === product) {
+    return { tone: list.notice.tone, busy, message: list.notice.message };
+  }
+  const pending = activePendingInvite(product);
+  if (pending) {
+    return {
+      tone: "info",
+      busy,
+      message: `「${pending.guildName}」の招待ページを開きました。導入が終わってこの画面に戻ると自動で再確認します。戻らない場合は「一覧を再確認」を押してください。`,
+    };
+  }
+  if (product === "guard") {
+    const presence = guardPresenceAvailability();
+    if (!presence.complete && guardUnconfirmedGuilds().length) {
+      return { tone: "warn", busy, message: `${guardPresenceUnavailableMessage(presence.reason)}未導入とは限りません。` };
+    }
+  } else if (state.guilds.some(oneGuildUnknown)) {
+    return { tone: "warn", busy, message: "一部のサーバーでBOTの参加状態を確認できませんでした。未導入とは限りません。" };
+  }
+  if (list.partial) {
+    return { tone: "warn", busy, message: "一部のサーバー情報を読み取れませんでした。再確認すると表示が変わる場合があります。" };
+  }
+  const configurableCount = product === "guard" ? guardConfigurableGuilds().length : state.guilds.filter(oneGuildConfigurable).length;
+  const installableCount = product === "guard" ? guardInstallableGuilds().length : state.guilds.filter(oneGuildInstallable).length;
+  if (!configurableCount && installableCount) {
+    return { tone: "info", busy, message: "BOTを招待すると、ここに設定できるサーバーとして表示されます。導入後に「一覧を再確認」を押してください。" };
+  }
+  return { tone: "muted", busy, message: "BOTを招待した後や表示が古いときは、一覧を再確認できます。" };
 }
 
 function renderGuildIcon(guild) {
@@ -11005,16 +13656,467 @@ function renderGuildIcon(guild) {
   return `<span class="guild-row__icon guild-row__icon--fallback">${escapeHtml((guild.name || "?").slice(0, 1))}</span>`;
 }
 
+// ---- サーバー一覧: BOT参加状態の判定と再確認 ----
+// One の /guilds は bot_present と bot_presence（present / absent / unknown）を返す。
+// 「未導入」と言い切れるのは bot_presence が absent のときだけで、unknown・項目なし・不明な値は「確認できません」に分類する。
+function oneGuildBotPresence(guild) {
+  if (!isObject(guild)) {
+    return "unknown";
+  }
+  if (guild.bot_present === true) {
+    return "present";
+  }
+  const presence = String(guild.bot_presence ?? "").trim().toLowerCase();
+  if (presence === "absent") {
+    return "absent";
+  }
+  if (presence === "present" && guild.bot_present !== false) {
+    return "present";
+  }
+  return "unknown";
+}
+
+function oneGuildConfigurable(guild) {
+  return Boolean(guild?.can_manage) && oneGuildBotPresence(guild) === "present";
+}
+
+function oneGuildInstallable(guild) {
+  return Boolean(guild?.can_manage) && oneGuildBotPresence(guild) === "absent";
+}
+
+function oneGuildUnknown(guild) {
+  return Boolean(guild?.can_manage) && oneGuildBotPresence(guild) === "unknown";
+}
+
+function normalizeUserGuildList(value) {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const guilds = [];
+  const seen = new Set();
+  let dropped = 0;
+  value.forEach((guild) => {
+    const id = isObject(guild) ? String(guild.id ?? "").trim() : "";
+    if (!id || seen.has(id)) {
+      dropped += 1;
+      return;
+    }
+    seen.add(id);
+    guilds.push({ ...guild, id, name: String(guild.name ?? id) });
+  });
+  return { guilds, partial: dropped > 0 };
+}
+
+function applyInitialUserGuilds(result) {
+  const normalized = result?.status === "fulfilled" ? normalizeUserGuildList(result.value) : null;
+  state.guildList.loading = false;
+  state.guildList.loadingProduct = null;
+  if (!normalized) {
+    state.guildList.error = result?.status === "rejected"
+      ? formatError(result.reason, "サーバー一覧を取得できませんでした。")
+      : "サーバー一覧の応答を読み取れませんでした。";
+    return false;
+  }
+  state.guilds = normalized.guilds;
+  state.guildList.error = null;
+  state.guildList.partial = normalized.partial;
+  state.guildList.checkedAt = new Date().toISOString();
+  clearGuildListHold();
+  return true;
+}
+
+function guildListUnavailable() {
+  return state.guilds.length === 0 && Boolean(state.guildList.error);
+}
+
+function guildListHeldFor(product, guildId) {
+  return Boolean(guildId && state.guildList.heldProduct === product && state.guildList.heldGuildId === guildId);
+}
+
+function clearGuildListHold() {
+  state.guildList.heldGuildId = null;
+  state.guildList.heldGuildName = "";
+  state.guildList.heldProduct = null;
+  state.guildList.heldReason = null;
+}
+
+function holdGuildListSelection(product, selection, reason) {
+  if (state.guildList.heldProduct === product && state.guildList.heldGuildId === selection.guildId && state.guildList.heldReason === "unsaved") {
+    return;
+  }
+  state.guildList.heldGuildId = selection.guildId;
+  state.guildList.heldGuildName = selection.name;
+  state.guildList.heldProduct = product;
+  state.guildList.heldReason = reason;
+}
+
+function clearGuildListProductState() {
+  // 保留表示と招待待ちは製品ごとに記録しているため残し、一時的な結果通知だけを消す。
+  state.guildList.notice = null;
+}
+
+function cancelGuildListRefresh() {
+  state.requestIds.guildList += 1;
+  state.guildList.loading = false;
+  state.guildList.loadingProduct = null;
+}
+
+function guildListRefreshBusy(product = state.activeProduct) {
+  if (state.guildList.loading || !state.user || !getAuthToken() || authCheckingActive()) {
+    return true;
+  }
+  return product === "guard" && Boolean(state.guard.inFlight);
+}
+
+function safeBotInviteUrl(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const url = new URL(raw);
+    return ["https:", "http:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function activePendingInvite(product = state.activeProduct) {
+  const pending = state.guildList.pendingInvite;
+  if (!pending || pending.product !== product) {
+    return null;
+  }
+  return Date.now() - pending.openedAt > GUILD_LIST_INVITE_RECHECK_WINDOW_MS ? null : pending;
+}
+
+function rememberBotInvite(product, guildId) {
+  const normalizedProduct = normalizeProductId(product);
+  const id = String(guildId ?? "");
+  if (!normalizedProduct || !id) {
+    return;
+  }
+  const guild = state.guilds.find((item) => item.id === id);
+  state.guildList.pendingInvite = {
+    product: normalizedProduct,
+    guildId: id,
+    guildName: String(guild?.name ?? id),
+    openedAt: Date.now(),
+  };
+  state.guildList.notice = null;
+  // リンクの既定動作（新しいタブで招待ページを開く）を妨げないよう、描画は次のタスクで行う。
+  window.setTimeout(() => render(), 0);
+}
+
+function handleAuxClick(event) {
+  if (event.button !== 1) {
+    return;
+  }
+  const target = event.target instanceof Element ? event.target : null;
+  const inviteEl = target?.closest("a[data-bot-invite-guild-id]");
+  if (inviteEl instanceof HTMLElement) {
+    rememberBotInvite(inviteEl.dataset.botInviteProduct, inviteEl.dataset.botInviteGuildId);
+  }
+}
+
+function maybeRecheckGuildListAfterInvite() {
+  if (document.hidden) {
+    return;
+  }
+  const pending = state.guildList.pendingInvite;
+  if (!pending) {
+    return;
+  }
+  const now = Date.now();
+  if (now - pending.openedAt > GUILD_LIST_INVITE_RECHECK_WINDOW_MS) {
+    state.guildList.pendingInvite = null;
+    render();
+    return;
+  }
+  if (
+    pending.product !== state.activeProduct ||
+    now - pending.openedAt < GUILD_LIST_INVITE_RETURN_GRACE_MS ||
+    now - state.guildList.lastAutoCheckAt < GUILD_LIST_AUTO_RECHECK_MIN_INTERVAL_MS ||
+    guildListRefreshBusy(pending.product)
+  ) {
+    return;
+  }
+  state.guildList.lastAutoCheckAt = now;
+  void refreshGuildList({ reason: "invite-return" });
+}
+
+function currentUserIdentity() {
+  return String(state.user?.discord_user_id ?? state.user?.id ?? "");
+}
+
+function guardSavingActive() {
+  const guard = state.guard;
+  return Boolean(
+    guard.verificationSaving ||
+      guard.invitationSaving ||
+      guard.operatorNoticesSaving ||
+      guard.moderationSaving ||
+      guard.loggingSaving ||
+      guard.riskSaving,
+  );
+}
+
+function configurableGuildSnapshot(product) {
+  const guilds = product === "guard" ? guardConfigurableGuilds() : state.guilds.filter(oneGuildConfigurable);
+  return new Map(guilds.map((guild) => [guild.id, guild.name]));
+}
+
+function captureGuildListSelection(product) {
+  if (product === "guard") {
+    const guild = activeGuardSelectedGuild();
+    const guildId = guild?.id ?? "";
+    return {
+      guildId,
+      name: String(guild?.name ?? guildId),
+      oneEntry: guildId ? state.guilds.find((item) => item.id === guildId) ?? null : null,
+      guardLiveEntry: guildId ? guardLiveGuilds().find((item) => item.id === guildId) ?? null : null,
+    };
+  }
+  const guild = selectedGuild();
+  const guildId = oneGuildConfigurable(guild) ? guild.id : "";
+  return {
+    guildId,
+    name: String(guild?.name ?? guildId),
+    oneEntry: guildId ? guild : null,
+    guardLiveEntry: null,
+  };
+}
+
+// 一覧の再確認。既存の /guilds（One）と Guard API の /verification/options・/status だけを使う。
+// 未保存の変更や保存中の処理がある場合、選択中のサーバーとフォームは変更せず、最新状態の反映を保留する。
+async function refreshGuildList(options = {}) {
+  const product = state.activeProduct;
+  const token = getAuthToken();
+  const userId = currentUserIdentity();
+  if (!state.user || !token || !userId || guildListRefreshBusy(product)) {
+    return;
+  }
+  const requestId = state.requestIds.guildList + 1;
+  state.requestIds.guildList = requestId;
+  const accountRequestId = state.requestIds.account;
+  const guardSession = product === "guard" ? captureGuardSessionIdentity() : null;
+  const guardRequestId = state.requestIds.guard;
+  const refreshGuard = Boolean(
+    product === "guard" &&
+      state.guard.apiBase &&
+      state.guard.source === "api" &&
+      state.guard.hasLoadedApiSettings,
+  );
+  const before = configurableGuildSnapshot(product);
+  const restoreFocus = document.activeElement instanceof HTMLElement &&
+    document.activeElement.dataset.action === "refresh-guild-list";
+  state.guildList.loading = true;
+  state.guildList.loadingProduct = product;
+  state.guildList.notice = null;
+  render();
+
+  const [guildsResult, optionsResult, statusResult] = await Promise.allSettled([
+    api.guilds(),
+    refreshGuard ? guardFetchJson(guardApiUrl("/verification/options")) : Promise.resolve(null),
+    refreshGuard ? guardFetchJson(guardApiUrl("/status")) : Promise.resolve(null),
+  ]);
+
+  // ログアウト・アカウント切替・製品切替・新しい再確認があった場合、古い応答は反映しない。
+  if (
+    requestId !== state.requestIds.guildList ||
+    accountRequestId !== state.requestIds.account ||
+    token !== getAuthToken() ||
+    userId !== currentUserIdentity() ||
+    product !== state.activeProduct ||
+    (product === "guard" && !guardSessionIsCurrent(guardSession))
+  ) {
+    if (requestId === state.requestIds.guildList) {
+      state.guildList.loading = false;
+      state.guildList.loadingProduct = null;
+      render();
+    }
+    return;
+  }
+
+  // 選択中のサーバーと未保存状態は、応答を待つ間の操作も含めて「今」の値で判定する。
+  const selection = captureGuildListSelection(product);
+  const protectSelection = product === "guard"
+    ? hasUnsavedChanges() || guardSavingActive()
+    : hasUnsavedChanges() || state.saving;
+
+  const normalized = guildsResult.status === "fulfilled" ? normalizeUserGuildList(guildsResult.value) : null;
+  if (normalized) {
+    // 新しい一覧を反映できたときだけ、前回の保留表示を解除して判定し直す。
+    clearGuildListHold();
+    applyRefreshedUserGuilds(normalized.guilds, product, selection, protectSelection);
+    state.guildList.error = null;
+    state.guildList.partial = normalized.partial;
+    state.guildList.checkedAt = new Date().toISOString();
+  } else {
+    state.guildList.error = guildsResult.status === "rejected"
+      ? formatError(guildsResult.reason, "サーバー一覧を取得できませんでした。")
+      : "サーバー一覧の応答を読み取れませんでした。";
+  }
+
+  // 再確認中に Guard の全体読み込みが始まっていたら、そちらの結果を優先する。
+  if (refreshGuard && guardRequestId === state.requestIds.guard && !state.guard.inFlight) {
+    applyRefreshedGuardPresence(optionsResult, statusResult, selection, protectSelection);
+  }
+
+  let followUp = null;
+  if (product === "one" && !protectSelection) {
+    const current = state.guilds.find((guild) => guild.id === state.selectedGuildId);
+    if (!oneGuildConfigurable(current)) {
+      const nextGuildId = state.guilds.find(oneGuildConfigurable)?.id ?? null;
+      if (nextGuildId) {
+        followUp = () => activateOneGuild(nextGuildId);
+      } else {
+        state.selectedGuildId = null;
+      }
+    }
+  } else if (product === "guard" && !protectSelection) {
+    hydrateGuardVerificationForm();
+    hydrateGuardBotCheckForm();
+    hydrateGuardSecurityForm();
+    hydrateGuardInvitationForm();
+    hydrateGuardOperatorNoticesForm();
+    hydrateGuardModerationForm();
+    hydrateGuardLoggingForm();
+    hydrateGuardRiskForm();
+    syncGuardAuditGuildId();
+    const nextGuildId = activeGuardSelectedGuild()?.id ?? "";
+    if (nextGuildId && nextGuildId !== selection.guildId) {
+      followUp = () => {
+        void ensureDashboardAccessLogged("guard", nextGuildId);
+        if (activeGuardFeature().id === "audit-log") {
+          loadActiveGuardFeatureData();
+        }
+      };
+    }
+  }
+
+  state.guildList.notice = guildListRefreshNotice(product, before, Boolean(normalized), options);
+  state.guildList.loading = false;
+  state.guildList.loadingProduct = null;
+  syncSupportGuildSelection();
+  render();
+  if (restoreFocus && (!document.activeElement || document.activeElement === document.body)) {
+    root.querySelector('[data-action="refresh-guild-list"]:not(:disabled)')?.focus({ preventScroll: true });
+  }
+  followUp?.();
+  if (product === "guard" && !refreshGuard && !state.guard.inFlight) {
+    // Guard の設定がまだ読み込めていない場合は、既存の読み込み処理で参加状態も取り直す。
+    void ensureGuardDashboardReady({ silent: true });
+  }
+}
+
+function applyRefreshedUserGuilds(guilds, product, selection, protectSelection) {
+  const nextGuilds = guilds.slice();
+  const previousEntry = selection.oneEntry;
+  if (selection.guildId && previousEntry) {
+    const index = nextGuilds.findIndex((guild) => guild.id === selection.guildId);
+    const nextEntry = index >= 0 ? nextGuilds[index] : null;
+    let reason = null;
+    if (product === "one" && !oneGuildConfigurable(nextEntry)) {
+      if (protectSelection) {
+        reason = "unsaved";
+      } else if (nextEntry?.can_manage && oneGuildBotPresence(nextEntry) === "unknown") {
+        // unknown は「未導入」ではないため、前回確認できた選択中サーバーの状態を残す。
+        reason = "unknown";
+      }
+    } else if (product === "guard" && protectSelection && !nextEntry?.can_manage) {
+      reason = "unsaved";
+    }
+    if (reason) {
+      if (index >= 0) {
+        nextGuilds[index] = previousEntry;
+      } else {
+        nextGuilds.push(previousEntry);
+      }
+      holdGuildListSelection(product, selection, reason);
+    }
+  }
+  state.guilds = nextGuilds;
+}
+
+function applyRefreshedGuardPresence(optionsResult, statusResult, selection, protectSelection) {
+  if (optionsResult.status === "fulfilled" && isObject(optionsResult.value)) {
+    state.guard.verificationOptions = normalizeGuardVerificationOptions(optionsResult.value);
+    state.guard.verificationOptionsError = null;
+  } else {
+    // 取得できなかった場合は前回の一覧を残しつつ、参加状態は「確認できません」として扱う。
+    state.guard.verificationOptionsError = optionsResult.status === "rejected"
+      ? formatError(optionsResult.reason, "Guardのサーバー情報を取得できませんでした。")
+      : "Guardのサーバー情報を読み取れませんでした。";
+  }
+  if (statusResult.status === "fulfilled" && isObject(statusResult.value)) {
+    state.guard.status = normalizeGuardStatus(statusResult.value);
+    state.guard.statusFailureCount = 0;
+    state.guard.statusLastSuccessAt = new Date().toISOString();
+  }
+  if (
+    protectSelection &&
+    selection.guildId &&
+    selection.guardLiveEntry &&
+    !guardLiveGuilds().some((guild) => guild.id === selection.guildId)
+  ) {
+    // 編集中のサーバーが一覧から外れても、フォームと選択は保存または破棄されるまで維持する。
+    const base = state.guard.verificationOptions ?? { bot_connected: false, guilds_complete: false, guilds: [] };
+    state.guard.verificationOptions = { ...base, guilds: [...base.guilds, selection.guardLiveEntry] };
+    holdGuildListSelection("guard", selection, "unsaved");
+  }
+}
+
+function guildListRefreshNotice(product, before, listApplied, options = {}) {
+  const after = configurableGuildSnapshot(product);
+  const added = [...after.keys()].filter((guildId) => !before.has(guildId));
+  const pending = activePendingInvite(product);
+  if (pending && after.has(pending.guildId) && !guildListHeldFor(product, pending.guildId)) {
+    state.guildList.pendingInvite = null;
+    return { product, tone: "success", message: `「${after.get(pending.guildId) || pending.guildName}」でBOTの導入を確認しました。設定できるサーバーに追加しました。` };
+  }
+  if (added.length) {
+    const names = added.slice(0, 2).map((guildId) => `「${after.get(guildId)}」`).join("、");
+    const rest = added.length > 2 ? ` ほか${added.length - 2}件` : "";
+    return { product, tone: "success", message: `設定できるサーバーが増えました: ${names}${rest}` };
+  }
+  if (!listApplied) {
+    return null;
+  }
+  if (pending) {
+    if (product === "guard") {
+      const presence = guardPresenceAvailability();
+      return presence.complete
+        ? { product, tone: "info", message: `「${pending.guildName}」ではまだGuard BOTの導入を確認できません。招待を完了してから、もう一度再確認してください。` }
+        : null;
+    }
+    const guild = state.guilds.find((item) => item.id === pending.guildId);
+    if (!guild) {
+      return { product, tone: "warn", message: `「${pending.guildName}」が一覧に見つかりません。サーバーの管理権限を確認してから再確認してください。` };
+    }
+    if (oneGuildUnknown(guild)) {
+      return { product, tone: "warn", message: `「${pending.guildName}」のBOT参加状態を確認できませんでした。未導入とは限りません。少し待ってから再確認してください。` };
+    }
+    return { product, tone: "info", message: `「${pending.guildName}」ではまだBOTの導入を確認できません。招待を完了してから、もう一度再確認してください。` };
+  }
+  if (options.reason === "manual") {
+    if (product === "guard") {
+      const presence = guardPresenceAvailability();
+      if (!presence.complete && guardUnconfirmedGuilds().length) {
+        return { product, tone: "warn", message: `再確認しましたが、${guardPresenceUnavailableMessage(presence.reason)}未導入とは限りません。` };
+      }
+    } else if (state.guilds.some(oneGuildUnknown)) {
+      return { product, tone: "warn", message: "再確認しましたが、一部のサーバーでBOTの参加状態を確認できませんでした。未導入とは限りません。少し待ってから再確認してください。" };
+    }
+    return { product, tone: "success", message: "サーバー一覧を再確認しました。" };
+  }
+  return null;
+}
+
 function renderUserPage() {
   const playlist = state.playlist ?? normalizePlaylist(null);
   const activePanelTab = normalizedUserPanelTab();
   return `
-    <section class="settings-panel user-page" aria-label="ユーザーページ">
-      <div class="settings-panel__header">
-        <div class="panel-heading">
-          ${icon("user")}<h2>ユーザーページ</h2>
-        </div>
-      </div>
+    <section class="settings-panel user-page" aria-label="マイページ">
       <div class="user-page__grid">
         <section class="feature-card user-profile-card">
           <div class="feature-card__header">
@@ -11055,7 +14157,7 @@ function renderUserPanelTabs(activePanelTab, playlist) {
   const period = normalizedActivityPeriod();
   const activitySummary = activityPeriodMeta(period).summary;
   return `
-    <div class="user-panel-tabs" role="tablist" aria-label="ユーザーページ表示">
+    <div class="user-panel-tabs" role="tablist" aria-label="マイページの表示切り替え">
       ${USER_PANEL_TABS.map((tab) => {
         const selected = activePanelTab === tab.id;
         const meta = tab.id === "playlist" ? `${tracks.length}曲` : activitySummary;
@@ -11339,9 +14441,12 @@ function renderPlaylistImportProgress(progress) {
   const percent = total ? Math.round((processed / total) * 100) : 0;
   const provider = progress.provider || (isUpload ? "音声ファイル" : "プレイリスト");
   const isDiscovering = ["discovering", "resolving"].includes(progress.phase);
-  const isComplete = progress.phase === "complete";
+  const isPartial = progress.phase === "partial";
+  const isComplete = progress.phase === "complete" || isPartial;
   const isFailed = progress.phase === "failed";
-  const heading = isComplete
+  const heading = isPartial
+    ? provider + "の取込は一部完了"
+    : isComplete
     ? provider + "の取込が完了"
     : isFailed
       ? provider + "の取込を完了できませんでした"
@@ -11353,7 +14458,9 @@ function renderPlaylistImportProgress(progress) {
   const counter = isComplete
     ? total ? total + "/" + total + unit + "を処理済み" : "取込完了"
     : total ? processed + "/" + total + unit + "を処理済み" : "曲数を確認中";
-  const currentTitle = isComplete
+  const currentTitle = isPartial
+    ? "一部の曲は追加できませんでした。"
+    : isComplete
     ? "すべての曲の登録処理が完了しました。"
     : isFailed
       ? "進捗を確認し、もう一度お試しください。"
@@ -11373,6 +14480,7 @@ function renderPlaylistImportProgress(progress) {
     "playlist-import-progress",
     total ? "" : "playlist-import-progress--indeterminate",
     isComplete ? "playlist-import-progress--complete" : "",
+    isPartial ? "playlist-import-progress--partial" : "",
     isFailed ? "playlist-import-progress--failed" : "",
   ].filter(Boolean).join(" ");
   const ariaBusy = isComplete || isFailed ? "false" : "true";
@@ -11500,7 +14608,6 @@ function renderPlaylistSpotlight(tracks) {
         ${icon("music")}
       </div>
       <div class="playlist-spotlight__copy">
-        <span>Discat One Playlist</span>
         <strong>曲名検索もサービスURLも、すぐ再生できる曲リストに</strong>
         <p>${escapeHtml(latestTrack ? `最新: ${latestTrack.title}` : "曲名検索、音楽サービスのプレイリストURL、音声ファイルを追加すると、ここに自分の曲が並びます。")}</p>
         <div class="playlist-spotlight__chips" aria-label="対応している登録方法">
@@ -12086,6 +15193,7 @@ function renderFeatureSettingsForm() {
   const content = {
     "operator-notices": () => renderOperatorNoticeFields(state.featureSettings.operator_notices, textChannels, "one"),
     "welcome-message": () => renderWelcomeMessageSettings(textChannels),
+    "leave-message": () => renderWelcomeMessageSettings(textChannels, true),
     "sticky-message": () => renderStickyMessageSettings(textChannels),
     "vc-notification": () => renderVcNotificationSettings(textChannels, roles),
     "temporary-vc": () => renderTemporaryVoiceSettings(voiceChannels, categories),
@@ -12105,15 +15213,17 @@ function renderFeatureSettingsForm() {
   `;
 }
 
-function renderWelcomeMessageSettings(textChannels) {
-  const settings = normalizeWelcomeMessageSettings(state.featureSettings.welcome_message);
+function renderWelcomeMessageSettings(textChannels, isLeave = false) {
+  const settings = normalizeWelcomeMessageSettings(state.featureSettings[isLeave ? "leave_message" : "welcome_message"]);
+  const title = isLeave ? "退出メッセージ" : "歓迎メッセージ";
+  const messageLabel = isLeave ? "退出メッセージ" : "ようこそメッセージ";
   const selectedChannel = textChannels.find((channel) => channel.id === settings.channel_id);
   const enabled = Boolean(settings.enabled && settings.channel_id && settings.message);
   return `
-    <section class="feature-card" aria-label="歓迎メッセージ" data-welcome-message-card>
+    <section class="feature-card" aria-label="${title}" data-welcome-message-card>
       <div class="feature-card__header">
         <div class="panel-heading">
-          ${icon("message")}<h2>歓迎メッセージ</h2>
+          ${icon("message")}<h2>${title}</h2>
         </div>
         <span class="feature-status ${enabled ? "feature-status--on" : ""}" data-welcome-message-status>
           ${enabled ? "有効" : "未設定"}
@@ -12132,9 +15242,9 @@ function renderWelcomeMessageSettings(textChannels) {
           </select>
         </label>
         <div class="field welcome-message-text">
-          <span>ようこそメッセージ</span>
-          ${renderWelcomeTokenGuide()}
-          <textarea maxlength="1900" rows="5" data-welcome-message-field="message" aria-label="ようこそメッセージ" placeholder="ようこそ [user]！">${escapeHtml(settings.message)}</textarea>
+          <span>${messageLabel}</span>
+          ${renderWelcomeTokenGuide(isLeave)}
+          <textarea maxlength="1900" rows="5" data-welcome-message-field="message" aria-label="${messageLabel}" placeholder="${isLeave ? "[userName] さんが退出しました。" : "ようこそ [user]！"}">${escapeHtml(settings.message)}</textarea>
         </div>
         <div class="field feature-summary">
           <span>現在の設定</span>
@@ -12145,19 +15255,19 @@ function renderWelcomeMessageSettings(textChannels) {
   `;
 }
 
-function renderWelcomeTokenGuide() {
+function renderWelcomeTokenGuide(isLeave = false) {
   return `
     <div class="welcome-token-guide" aria-label="利用可能コマンド">
       <span class="welcome-token-guide__title">利用可能コマンド:</span>
       <div class="welcome-token-groups">
-        ${WELCOME_MESSAGE_TOKEN_GROUPS.map((group) => `
+        ${WELCOME_MESSAGE_TOKEN_GROUPS.filter((group) => !isLeave || group.title !== "招待").map((group) => `
           <section class="welcome-token-group" aria-label="${escapeAttribute(group.title)}">
             <span class="welcome-token-group__title">${escapeHtml(group.title)}</span>
             <div class="welcome-token-list">
               ${group.tokens.map((token) => `
                 <button class="welcome-token-command" type="button" data-action="insert-welcome-token" data-token="${escapeAttribute(token.value)}" title="${escapeAttribute(token.value)}を挿入">
                   <code>${escapeHtml(token.value)}</code>
-                  <span>${escapeHtml(token.description)}</span>
+                  <span>${escapeHtml(isLeave ? token.description.replaceAll("参加した", "退出した") : token.description)}</span>
                 </button>
               `).join("")}
             </div>
@@ -12261,7 +15371,7 @@ function renderVcNotificationSettings(textChannels, roles) {
   const selectedReactionChannel = textChannels.find((channel) => channel.id === settings.reaction_channel_id);
   const selectedNotificationChannel = textChannels.find((channel) => channel.id === settings.notification_channel_id);
   const selectedRole = roles.find((role) => role.id === settings.role_id);
-  const enabled = Boolean(settings.reaction_channel_id && settings.notification_channel_id && settings.role_id);
+  const enabled = Boolean(settings.notification_channel_id && (!settings.role_id || settings.reaction_channel_id));
   return `
     <section class="feature-card" aria-label="VC通知">
       <div class="feature-card__header">
@@ -12274,7 +15384,7 @@ function renderVcNotificationSettings(textChannels, roles) {
       </div>
       <div class="settings-grid">
         <label class="field">
-          <span>リアクション案内チャンネル</span>
+          <span>リアクション案内チャンネル（ロール選択時のみ）</span>
           <select ${renderPersistentOptionListAttributes(textChannels)} data-vc-notification-field="reaction_channel_id" ${selectedGuildCanConfigure() && !state.ttsOptions ? "disabled" : ""}>
             <option value="">未設定</option>
             ${textChannels.map((channel) => `<option value="${escapeAttribute(channel.id)}" ${channel.id === settings.reaction_channel_id ? "selected" : ""}>#${escapeHtml(channel.name)}</option>`).join("")}
@@ -12288,9 +15398,9 @@ function renderVcNotificationSettings(textChannels, roles) {
           </select>
         </label>
         <label class="field">
-          <span>通知ロール</span>
+          <span>通知ロール（任意）</span>
           <select data-vc-notification-field="role_id" ${selectedGuildCanConfigure() && !state.ttsOptions ? "disabled" : ""}>
-            <option value="">未設定</option>
+            <option value="">なし（メンションしない）</option>
             ${roles.map((role) => `<option value="${escapeAttribute(role.id)}" ${role.id === settings.role_id ? "selected" : ""}>@${escapeHtml(role.name)}${role.managed ? "（管理ロール）" : ""}</option>`).join("")}
           </select>
         </label>
@@ -12300,7 +15410,7 @@ function renderVcNotificationSettings(textChannels, roles) {
         </div>
       </div>
       <div class="settings-panel__footer">
-        ${icon("bell")}<span>リアクションは${escapeHtml(VC_NOTIFICATION_REACTION_EMOJI)}固定です。案内メッセージが未作成の場合は保存時に自動作成します。</span>
+        ${icon("bell")}<span>ロールを選ぶと${escapeHtml(VC_NOTIFICATION_REACTION_EMOJI)}の案内を設置し、VC参加時にロールへ通知します。ロールなしでは案内を設置せず、メンションなしで通知します。</span>
       </div>
       <div class="feature-card__actions">
         <button class="icon-button icon-button--ghost" type="button" data-action="clear-vc-notification">
@@ -13344,6 +16454,7 @@ function renderGuardHostAdminPanel() {
             ["接続元", state.guard.source],
             ["取得時刻", formatDateTime(state.guard.loadedAt)],
             ["認証設定", `${state.guard.verificationSettings.length}件`],
+            ["総合セキュリティ設定", `${state.guard.securitySettings.length}件`],
             ["荒らし対策設定", `${state.guard.moderationSettings.length}件`],
             ["ログ設定", `${state.guard.loggingSettings.length}件`],
           ])}
@@ -13456,7 +16567,7 @@ function renderAdminPlaylistUser(playlist) {
 
 function formatVcNotificationSummary(reactionChannel, notificationChannel, role, settings) {
   const parts = [];
-  if (reactionChannel) {
+  if (role && reactionChannel) {
     parts.push(`案内 #${reactionChannel.name}`);
   }
   if (notificationChannel) {
@@ -13464,9 +16575,9 @@ function formatVcNotificationSummary(reactionChannel, notificationChannel, role,
   }
   if (role) {
     parts.push(`@${role.name}`);
-  }
-  if (parts.length) {
     parts.push(VC_NOTIFICATION_REACTION_EMOJI);
+  } else if (notificationChannel) {
+    parts.push("メンションなし");
   }
   return escapeHtml(parts.length ? parts.join(" / ") : "未設定");
 }
@@ -13671,15 +16782,32 @@ function hostActionLabel(action) {
   }[action] ?? action;
 }
 
+function pendingApiSaveRetryAction(message) {
+  const transientNetworkError = /エラーコード: (?:BROWSER_OFFLINE|NETWORK_UNREACHABLE|REQUEST_TIMEOUT)/.test(
+    String(message ?? ""),
+  );
+  if (!transientNetworkError || state.activeProduct !== "one") {
+    return null;
+  }
+  if (activeSettingsView() === "features" && isViewDirty("features")) {
+    return "save-feature-settings";
+  }
+  if (activeSettingsView() === "tts" && isViewDirty("tts")) {
+    return "save-settings";
+  }
+  return null;
+}
+
 function renderStatusBanner(tone, message, title = "") {
   const iconName = tone === "error" ? "error" : tone === "success" ? "success" : "info";
   const fallbackTitle = tone === "error" ? "⚠️ 操作を完了できませんでした" : tone === "success" ? "✅ 完了しました" : "⏳ 処理しています";
   const connectionRetry = tone === "error" && /エラーコード:|Request ID:/.test(String(message));
+  const saveRetryAction = state.message === message ? pendingApiSaveRetryAction(message) : null;
   return `
     <article class="status-banner status-banner--${tone}" role="${tone === "error" ? "alert" : "status"}">
       <span class="status-banner__icon">${icon(iconName)}</span>
       <span class="status-banner__copy"><strong>${escapeHtml(title || fallbackTitle)}</strong><span>${escapeHtml(message)}</span></span>
-      ${connectionRetry ? `<button class="status-banner__retry" type="button" data-action="retry-api-connection">${icon("refresh")}<span>接続を再確認</span></button>` : ""}
+      ${connectionRetry ? `<button class="status-banner__retry" type="button" data-action="retry-api-connection">${icon("refresh")}<span>${saveRetryAction ? "保存を再試行" : "接続を再確認"}</span></button>` : ""}
     </article>
   `;
 }
@@ -13771,18 +16899,18 @@ function renderUnsavedChangesPrompt() {
   if (!hasPendingNavigation() || !hasUnsavedChanges()) {
     return "";
   }
-  const saving = state.saving || state.guard.verificationSaving || state.guard.invitationSaving || state.guard.operatorNoticesSaving || state.guard.moderationSaving || state.guard.loggingSaving || state.guard.riskSaving;
+  const saving = state.saving || state.guard.verificationSaving || state.guard.invitationSaving || state.guard.operatorNoticesSaving || state.guard.moderationSaving || state.guard.loggingSaving || state.guard.riskSaving || state.guard.botCheckSaving || state.guard.securitySaving;
   return `
     <div class="unsaved-bar" role="alert" aria-live="assertive">
       <div class="unsaved-bar__message">
-        ${icon("alert")}<span>保存していない設定があります。</span>
+        ${icon("alert")}<span>保存していない変更があります。保存するか、破棄してから移動してください。</span>
       </div>
       <div class="unsaved-bar__actions">
         <button class="icon-button icon-button--primary save-button save-button--dirty" type="button" data-action="save-pending-settings" ${saving ? "disabled" : ""}>
-          ${icon("save")}<span>${saving ? "保存中" : "設定保存"}</span>
+          ${icon("save")}<span>${saving ? "保存中" : "変更を保存"}</span>
         </button>
         <button class="icon-button icon-button--ghost" type="button" data-action="discard-pending-settings" ${saving ? "disabled" : ""}>
-          ${icon("trash")}<span>設定破棄</span>
+          ${icon("trash")}<span>変更を破棄</span>
         </button>
       </div>
     </div>
@@ -13792,6 +16920,7 @@ function renderUnsavedChangesPrompt() {
 function hasPendingNavigation() {
   return Boolean(
     state.pendingPageId ||
+      state.pendingOneGuildId ||
       state.pendingProductId ||
       state.guard.pendingFeatureId ||
       state.guard.pendingGuildId,
@@ -13802,6 +16931,9 @@ function snapshotPendingNavigation() {
   if (state.pendingPageId) {
     return { type: "page", pageId: state.pendingPageId };
   }
+  if (state.pendingOneGuildId) {
+    return { type: "one-guild", guildId: state.pendingOneGuildId };
+  }
   if (state.pendingProductId) {
     return {
       type: "product",
@@ -13810,7 +16942,11 @@ function snapshotPendingNavigation() {
     };
   }
   if (state.guard.pendingFeatureId) {
-    return { type: "guard-feature", featureId: state.guard.pendingFeatureId };
+    return {
+      type: "guard-feature",
+      featureId: state.guard.pendingFeatureId,
+      guildId: state.guard.pendingFeatureGuildId ?? "",
+    };
   }
   if (state.guard.pendingGuildId) {
     return { type: "guard-guild", guildId: state.guard.pendingGuildId };
@@ -13820,9 +16956,11 @@ function snapshotPendingNavigation() {
 
 function clearPendingNavigation() {
   state.pendingPageId = null;
+  state.pendingOneGuildId = null;
   state.pendingProductId = null;
   state.pendingProductPageId = null;
   state.guard.pendingFeatureId = null;
+  state.guard.pendingFeatureGuildId = null;
   state.guard.pendingGuildId = null;
 }
 
@@ -13842,8 +16980,13 @@ async function completePendingNavigation(pending) {
     loadActivePageData();
     return;
   }
+  if (pending.type === "one-guild") {
+    activateOneGuild(pending.guildId);
+    return;
+  }
   if (pending.type === "guard-feature") {
     state.guard.activeFeature = pending.featureId;
+    alignGuardFeatureGuild(pending.guildId);
     render();
     loadActiveGuardFeatureData();
     return;
@@ -13878,6 +17021,37 @@ function requestPageChange(pageId) {
   clearPendingNavigation();
   render();
   loadActivePageData();
+}
+
+function requestOneGuildChange(guildId) {
+  const target = state.guilds.find((guild) => guild.id === guildId && oneGuildConfigurable(guild));
+  if (!target || guildId === state.selectedGuildId || state.saving) {
+    return;
+  }
+  if (hasUnsavedChanges()) {
+    clearPendingNavigation();
+    state.pendingOneGuildId = guildId;
+    render();
+    return;
+  }
+  clearPendingNavigation();
+  activateOneGuild(guildId);
+}
+
+function activateOneGuild(guildId) {
+  if (!state.guilds.some((guild) => guild.id === guildId && oneGuildConfigurable(guild))) {
+    render();
+    return;
+  }
+  state.selectedGuildId = guildId;
+  state.guildListCollapsed = true;
+  void ensureDashboardAccessLogged("one", guildId);
+  render();
+  if (activeSettingsView() === "audit") {
+    void loadAuditLogs("one", guildId);
+  } else {
+    void loadGuildData(guildId);
+  }
 }
 
 function requestGuardFeatureChange(featureId) {
@@ -13994,6 +17168,12 @@ async function saveActiveSettings() {
     if (featureId === "invitation") {
       return saveGuardInvitationSettings();
     }
+    if (featureId === "bot-check") {
+      return saveGuardBotCheckSettings();
+    }
+    if (featureId === "security") {
+      return saveGuardSecuritySettings();
+    }
     if (featureId === "operator-notices") {
       return saveGuardOperatorNoticesSettings();
     }
@@ -14027,6 +17207,12 @@ function discardActiveSettings() {
     if (activeGuardFeature().id === "invitation") {
       state.guard.invitationForm = cloneState(state.guard.savedInvitationForm) ?? normalizeGuardInvitationForm(null);
       state.dirtyViews.guardInvitation = false;
+    } else if (activeGuardFeature().id === "bot-check") {
+      state.guard.botCheckForm = cloneState(state.guard.savedBotCheckForm) ?? normalizeGuardBotCheckForm(null);
+      state.dirtyViews.guardBotCheck = false;
+    } else if (activeGuardFeature().id === "security") {
+      state.guard.securityForm = cloneState(state.guard.savedSecurityForm) ?? normalizeGuardSecurityForm(null);
+      state.dirtyViews.guardSecurity = false;
     } else if (activeGuardFeature().id === "operator-notices") {
       state.guard.operatorNoticesForm = cloneState(state.guard.savedOperatorNoticesForm) ?? normalizeGuardOperatorNoticesForm(null);
       state.dirtyViews.guardOperatorNotices = false;
@@ -14074,6 +17260,12 @@ function handleSubmit(event) {
   } else if (target instanceof HTMLFormElement && target.matches("[data-guard-invitation-form]")) {
     event.preventDefault();
     void saveGuardInvitationSettings();
+  } else if (target instanceof HTMLFormElement && target.matches("[data-guard-bot-check-form]")) {
+    event.preventDefault();
+    void saveGuardBotCheckSettings();
+  } else if (target instanceof HTMLFormElement && target.matches("[data-guard-security-form]")) {
+    event.preventDefault();
+    void saveGuardSecuritySettings();
   } else if (target instanceof HTMLFormElement && target.matches("[data-guard-operator-notices-form]")) {
     event.preventDefault();
     void saveGuardOperatorNoticesSettings();
@@ -14157,10 +17349,18 @@ function handleKeydown(event) {
   if (event.key === "Escape" && state.support.open) {
     closeSupportInquiry();
   }
+  if (event.key === "Escape") {
+    const openMenu = root.querySelector("details[data-account-menu][open]");
+    if (openMenu) {
+      openMenu.removeAttribute("open");
+      openMenu.querySelector("summary")?.focus();
+    }
+  }
 }
 
 function handleDocumentPointerDown(event) {
   const target = event.target instanceof Element ? event.target : null;
+  closeAccountMenus(target?.closest("details[data-account-menu]") ?? null);
   if (!target || target.closest("[data-combobox]")) {
     return;
   }
@@ -14174,6 +17374,13 @@ function handleClick(event) {
   }
 
   if (handleComboBoxClick(target)) {
+    return;
+  }
+
+  const botInviteEl = target.closest("a[data-bot-invite-guild-id]");
+  if (botInviteEl instanceof HTMLElement) {
+    // 既定動作で招待ページを開き、戻ってきたときに一覧を再確認できるよう記録だけする。
+    rememberBotInvite(botInviteEl.dataset.botInviteProduct, botInviteEl.dataset.botInviteGuildId);
     return;
   }
 
@@ -14210,10 +17417,22 @@ function handleClick(event) {
       void saveGuardVerificationSettings();
     } else if (action === "save-guard-invitation-settings") {
       void saveGuardInvitationSettings();
+    } else if (action === "save-guard-bot-check-settings") {
+      void saveGuardBotCheckSettings();
+    } else if (action === "save-guard-security-settings") {
+      void saveGuardSecuritySettings();
+    } else if (action === "apply-guard-security-preset") {
+      applyGuardSecurityPreset(actionEl.dataset.guardSecurityPreset);
+    } else if (action === "toggle-guard-security-dry-run") {
+      toggleGuardSecurityDryRun();
+    } else if (action === "remove-guard-security-trusted-role") {
+      removeGuardSecurityTrustedRole(actionEl.dataset.roleId);
     } else if (action === "save-guard-operator-notices-settings") {
       void saveGuardOperatorNoticesSettings();
     } else if (action === "save-guard-moderation-settings") {
       void saveGuardModerationSettings();
+    } else if (action === "apply-guard-moderation-recommended") {
+      applyGuardModerationRecommendedPreset();
     } else if (action === "refresh-guard-abuse-registry") {
       state.guard.abuseRegistry.loaded = false;
       void loadGuardAbuseRegistry({ force: true });
@@ -14255,7 +17474,14 @@ function handleClick(event) {
       if (state.activeProduct === "guard") {
         void retryGuardConnection({ manual: true });
       } else {
-        void refreshServiceStatus();
+        const retryAction = pendingApiSaveRetryAction(state.message);
+        if (retryAction === "save-feature-settings") {
+          void saveFeatureSettings();
+        } else if (retryAction === "save-settings") {
+          void saveSettings();
+        } else {
+          void refreshServiceStatus();
+        }
       }
     } else if (action === "refresh-guard-status") {
       void retryGuardConnection({ manual: true });
@@ -14323,7 +17549,26 @@ function handleClick(event) {
       }
     } else if (action === "toggle-guild-list") {
       state.guildListCollapsed = !state.guildListCollapsed;
+      if (!state.guildListCollapsed) {
+        state.functionPickerOpen = false;
+      }
       render();
+    } else if (action === "toggle-function-picker") {
+      state.functionPickerOpen = !state.functionPickerOpen;
+      if (state.functionPickerOpen) {
+        state.guildListCollapsed = true;
+      }
+      render();
+    } else if (action === "refresh-guild-list") {
+      void refreshGuildList({ reason: "manual" });
+    } else if (action === "toggle-next-steps") {
+      state.nextSteps.open = !state.nextSteps.open;
+      render();
+    } else if (action === "toggle-next-steps-all") {
+      state.nextSteps.showAll = !state.nextSteps.showAll;
+      render();
+    } else if (action === "open-guard-next-step") {
+      requestGuardNextStep(actionEl.dataset.nextStepFeature, actionEl.dataset.nextStepGuild);
     } else if (action === "save-settings") {
       void saveSettings();
     } else if (action === "save-feature-settings") {
@@ -14410,6 +17655,7 @@ function handleClick(event) {
   const guardFeatureEl = target.closest("[data-guard-feature]");
   if (guardFeatureEl && state.activeProduct === "guard") {
     const featureId = guardFeatureEl.dataset.guardFeature;
+    state.functionPickerOpen = false;
     requestGuardFeatureChange(featureId);
     return;
   }
@@ -14469,21 +17715,15 @@ function handleClick(event) {
   const guildEl = target.closest("[data-guild-id]");
   if (guildEl) {
     const guildId = guildEl.dataset.guildId;
-    if (guildId && guildId !== state.selectedGuildId) {
-      state.selectedGuildId = guildId;
-      state.guildListCollapsed = true;
-      void ensureDashboardAccessLogged("one", guildId);
-      if (activeSettingsView() === "audit") {
-        void loadAuditLogs("one", guildId);
-      } else {
-        void loadGuildData(guildId);
-      }
+    if (guildId) {
+      requestOneGuildChange(guildId);
     }
     return;
   }
 
   const tabEl = target.closest("[data-tab]");
   if (tabEl) {
+    state.functionPickerOpen = false;
     requestPageChange(tabEl.dataset.tab);
   }
 }
@@ -14497,7 +17737,7 @@ function shouldIgnorePlaylistToggleClick(trackId) {
 
 function handleChange(event) {
   const target = event.target;
-  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) {
     return;
   }
 
@@ -14515,6 +17755,10 @@ function handleChange(event) {
     render();
   } else if (target.dataset.guardInvitationField) {
     updateGuardInvitationField(target, { renderAfter: true });
+  } else if (target.dataset.guardBotCheckField) {
+    updateGuardBotCheckField(target, { renderAfter: true });
+  } else if (target.dataset.guardSecurityField) {
+    updateGuardSecurityField(target, { renderAfter: true });
   } else if (target.dataset.guardOperatorNoticesField) {
     updateGuardOperatorNoticesField(target, { renderAfter: true });
   } else if (target.dataset.guardModerationGlobalField) {
@@ -14577,6 +17821,16 @@ function handleInput(event) {
 
   if (target.dataset.guardVerificationField) {
     updateGuardVerificationField(target, { renderAfter: false });
+    return;
+  }
+
+  if (target.dataset.guardBotCheckField) {
+    updateGuardBotCheckField(target, { renderAfter: false });
+    return;
+  }
+
+  if (target.dataset.guardSecurityField) {
+    updateGuardSecurityField(target, { renderAfter: false });
     return;
   }
 
@@ -14788,14 +18042,19 @@ function updateAutoRuleField(target) {
   render();
 }
 
+function currentMemberMessageKey() {
+  return activeSettingsPage().id === "leave-message" ? "leave_message" : "welcome_message";
+}
+
 function updateWelcomeMessageField(target, options = { renderAfter: true }) {
   if (!state.featureSettings) {
     return;
   }
   const field = target.dataset.welcomeMessageField;
   const value = target instanceof HTMLInputElement && target.type === "checkbox" ? target.checked : target.value;
-  state.featureSettings.welcome_message = {
-    ...normalizeWelcomeMessageSettings(state.featureSettings.welcome_message),
+  const key = currentMemberMessageKey();
+  state.featureSettings[key] = {
+    ...normalizeWelcomeMessageSettings(state.featureSettings[key]),
     [field]: value,
   };
   updateDirtyState("features");
@@ -14811,13 +18070,14 @@ function insertWelcomeMessageToken(token) {
     return;
   }
   const textarea = root.querySelector('[data-welcome-message-field="message"]');
-  const currentMessage = normalizeWelcomeMessageSettings(state.featureSettings.welcome_message).message;
+  const key = currentMemberMessageKey();
+  const currentMessage = normalizeWelcomeMessageSettings(state.featureSettings[key]).message;
   const currentValue = textarea instanceof HTMLTextAreaElement ? textarea.value : currentMessage;
   const selectionStart = textarea instanceof HTMLTextAreaElement ? textarea.selectionStart : currentValue.length;
   const selectionEnd = textarea instanceof HTMLTextAreaElement ? textarea.selectionEnd : selectionStart;
   const nextValue = `${currentValue.slice(0, selectionStart)}${token}${currentValue.slice(selectionEnd)}`.slice(0, 1900);
-  state.featureSettings.welcome_message = {
-    ...normalizeWelcomeMessageSettings(state.featureSettings.welcome_message),
+  state.featureSettings[key] = {
+    ...normalizeWelcomeMessageSettings(state.featureSettings[key]),
     message: nextValue,
   };
   if (textarea instanceof HTMLTextAreaElement) {
@@ -14835,7 +18095,7 @@ function refreshWelcomeMessageStatus() {
   if (!card) {
     return;
   }
-  const settings = normalizeWelcomeMessageSettings(state.featureSettings?.welcome_message);
+  const settings = normalizeWelcomeMessageSettings(state.featureSettings?.[currentMemberMessageKey()]);
   const selectedChannel = state.ttsOptions?.text_channels?.find((channel) => channel.id === settings.channel_id);
   const enabled = Boolean(settings.enabled && settings.channel_id && settings.message);
   const status = card.querySelector("[data-welcome-message-status]");

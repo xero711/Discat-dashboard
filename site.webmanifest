@@ -5,8 +5,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#121230",
-  "theme_color": "#21183f",
+  "background_color": "#191640",
+  "theme_color": "#191640",
   "icons": [
     {
       "src": "./assets/icon-192.png?v=20260511-guard-save-1",
