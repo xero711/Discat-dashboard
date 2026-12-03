@@ -37,6 +37,8 @@ const TRANSIENT_LOADING_DELAY_MS = 280;
 const CONNECTION_LOADING_EXIT_MS = 180;
 const TURNSTILE_CONFIG_CACHE_MS = 5 * 60 * 1000;
 const PLAYLIST_PREVIEW_DURATION_SECONDS = 15;
+// The API's preview media tokens expire after 5 minutes; refresh them a little earlier.
+const PLAYLIST_PREVIEW_TOKEN_MAX_AGE_MS = 4 * 60 * 1000;
 const PLAYLIST_MAX_TRACKS = 100;
 const PLAYLIST_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const PLAYLIST_AUDIO_FILE_EXTENSIONS = new Set([".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"]);
@@ -1611,8 +1613,11 @@ async function loadOneDashboardData() {
       (guildDataForActiveViewMissing() || guildRankingsForActiveViewMissing())
     ) {
       await loadGuildData(state.selectedGuildId);
-    } else if (state.user && activeSettingsView() === "user" && !state.playlist) {
+    } else if (state.user && activeSettingsView() === "user") {
+      // Back on My Page (for example from Guard): load the activity too, and refresh the
+      // playlist so its short-lived preview links are valid again.
       void loadPlaylist({ silent: true });
+      void loadUserActivity({ silent: true });
     }
     render();
     return;
@@ -4148,6 +4153,8 @@ function normalizePlaylist(playlist) {
     user_id: String(playlist?.user_id ?? state.user?.discord_user_id ?? ""),
     tracks: Array.isArray(playlist?.tracks) ? playlist.tracks.map(normalizePlaylistTrack) : [],
     updated_at: playlist?.updated_at ?? null,
+    // Every playlist response carries freshly issued preview media tokens.
+    received_at: playlist ? Date.now() : 0,
   };
 }
 
@@ -14802,7 +14809,7 @@ function handlePlaylistAudioEvent(event) {
   }
 }
 
-function togglePlaylistTrackPlayback(trackId) {
+function togglePlaylistTrackPlayback(trackId, options = {}) {
   const audio = findPlaylistAudio(trackId);
   if (!audio) {
     return;
@@ -14818,6 +14825,14 @@ function togglePlaylistTrackPlayback(trackId) {
   }
 
   pauseOtherPlaylistAudio(audio);
+  if (!options.tokensRefreshed && ownPlaylistPreviewTokensStale(trackId)) {
+    // The preview link would be rejected; fetch fresh links first, then play.
+    if (player) {
+      syncPlaylistPlayerState(player, audio, true);
+    }
+    void refreshPlaylistThenPlay(trackId);
+    return;
+  }
   ensurePlaylistAudioSource(audio);
   if (audio.ended) {
     audio.currentTime = 0;
@@ -14837,14 +14852,33 @@ function togglePlaylistTrackPlayback(trackId) {
         }
         startPlaylistProgressLoop();
       })
-      .catch(() => {
+      .catch((error) => {
         if (player) {
           syncPlaylistPlayerState(player, audio, false);
         }
-        state.playlistError = "プレビューを再生できませんでした。時間をおいて再試行してください。";
+        // NotAllowedError: the browser wants a fresh tap (e.g. after the links were refreshed).
+        state.playlistError = error?.name === "NotAllowedError"
+          ? "再生ボタンをもう一度押してください。"
+          : "プレビューを再生できませんでした。時間をおいて再試行してください。";
         render();
       });
   }
+}
+
+function ownPlaylistPreviewTokensStale(trackId) {
+  const playlist = state.playlist;
+  if (!playlist?.tracks?.some((track) => track.id === trackId)) {
+    return false;
+  }
+  return Date.now() - (playlist.received_at || 0) > PLAYLIST_PREVIEW_TOKEN_MAX_AGE_MS;
+}
+
+async function refreshPlaylistThenPlay(trackId) {
+  await loadPlaylist({ silent: true, keepMessage: true });
+  if (state.playlistError || !state.playlist?.tracks?.some((track) => track.id === trackId)) {
+    return;
+  }
+  togglePlaylistTrackPlayback(trackId, { tokensRefreshed: true });
 }
 
 function updateGuardRiskField(target, options = { renderAfter: true }) {
