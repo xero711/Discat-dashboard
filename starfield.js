@@ -7,7 +7,7 @@
   const SLOW_FRAME_THRESHOLD_MS = 24;
   const SLOW_FRAME_SUSTAINED_MS = 2200;
   const SLOW_FRAME_SESSION_KEY = "discat_starfield_throttled";
-  const TRANSITION_DURATION_MS = 880;
+  const TRANSITION_DURATION_MS = 960;
 
   const MOBILE_UA_PATTERN = /Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle|Opera Mini|IEMobile/i;
   const SOFTWARE_RENDERER_PATTERN =
@@ -17,6 +17,9 @@
     "one-dark": {
       product: "one",
       mode: "dark",
+      bgColor: "#191640",
+      bgTintTop: "rgba(196, 172, 255, 0.14)",
+      bgTintBottom: "rgba(255, 166, 214, 0.08)",
       shootingStar: true,
       shootingRgb: [255, 248, 224],
       shootingMaxAlpha: 0.56,
@@ -29,13 +32,14 @@
       dustAlpha: [0.2, 0.58],
       glowAlpha: [0.26, 0.72],
       sparkleAlpha: [0.28, 0.78],
-      veilTop: "rgba(18, 14, 48, 0.72)",
-      veilMid: "rgba(42, 30, 96, 0.54)",
-      veilEdge: "rgba(202, 180, 255, 0.42)",
+      seamTint: "rgba(186, 164, 255, 0.16)",
     },
     "one-light": {
       product: "one",
       mode: "light",
+      bgColor: "#f8f3ff",
+      bgTintTop: "rgba(196, 174, 255, 0.22)",
+      bgTintBottom: "rgba(255, 186, 224, 0.16)",
       shootingStar: true,
       shootingRgb: [139, 114, 255],
       shootingMaxAlpha: 0.32,
@@ -48,13 +52,14 @@
       dustAlpha: [0.15, 0.36],
       glowAlpha: [0.18, 0.38],
       sparkleAlpha: [0.22, 0.48],
-      veilTop: "rgba(242, 232, 255, 0.74)",
-      veilMid: "rgba(226, 214, 255, 0.52)",
-      veilEdge: "rgba(155, 128, 255, 0.34)",
+      seamTint: "rgba(155, 128, 255, 0.14)",
     },
     "guard-dark": {
       product: "guard",
       mode: "dark",
+      bgColor: "#0e1d38",
+      bgTintTop: "rgba(132, 212, 255, 0.14)",
+      bgTintBottom: "rgba(136, 240, 210, 0.08)",
       traceBase: "rgba(92, 206, 242, 0.13)",
       traceFine: "rgba(116, 232, 214, 0.085)",
       viaRing: "rgba(112, 222, 255, 0.22)",
@@ -65,13 +70,14 @@
       pulseSecondary: [122, 244, 210],
       pulseHead: [232, 252, 255],
       pulseMaxAlpha: 0.78,
-      veilTop: "rgba(8, 24, 50, 0.76)",
-      veilMid: "rgba(14, 48, 86, 0.52)",
-      veilEdge: "rgba(102, 230, 255, 0.52)",
+      seamTint: "rgba(102, 220, 255, 0.16)",
     },
     "guard-light": {
       product: "guard",
       mode: "light",
+      bgColor: "#eef7ff",
+      bgTintTop: "rgba(154, 212, 255, 0.24)",
+      bgTintBottom: "rgba(154, 240, 214, 0.16)",
       traceBase: "rgba(44, 134, 232, 0.12)",
       traceFine: "rgba(38, 178, 170, 0.085)",
       viaRing: "rgba(44, 134, 232, 0.22)",
@@ -82,9 +88,7 @@
       pulseSecondary: [36, 188, 166],
       pulseHead: [110, 204, 255],
       pulseMaxAlpha: 0.56,
-      veilTop: "rgba(226, 242, 255, 0.76)",
-      veilMid: "rgba(206, 234, 255, 0.52)",
-      veilEdge: "rgba(56, 162, 245, 0.42)",
+      seamTint: "rgba(56, 162, 245, 0.14)",
     },
   };
 
@@ -652,8 +656,6 @@
 
     let canvas = null;
     let ctx = null;
-    let veilCanvas = null;
-    let veilCtx = null;
     let rafId = null;
     let running = false;
     let width = 0;
@@ -672,9 +674,8 @@
     let shootingStar = null;
     let nextShootingAt = 0;
 
-    // Product switch curtain transition state
+    // Natural background-only top-to-bottom transition state
     let transition = null;
-    let transitionVeilStreams = [];
 
     let lastRenderAt = 0;
     let lastStepAt = 0;
@@ -705,31 +706,9 @@
       return canvas;
     }
 
-    function ensureVeilCanvas() {
-      if (veilCanvas && veilCanvas.isConnected) {
-        return veilCanvas;
-      }
-      veilCanvas = doc.getElementById("discat-scene-transition");
-      if (!veilCanvas) {
-        veilCanvas = doc.createElement("canvas");
-        veilCanvas.id = "discat-scene-transition";
-        veilCanvas.className = "scene-transition-canvas";
-        veilCanvas.setAttribute("aria-hidden", "true");
-        if (doc.body) {
-          doc.body.appendChild(veilCanvas);
-        }
-      }
-      veilCtx = veilCanvas.getContext("2d", { alpha: true });
-      return veilCanvas;
-    }
-
-    function releaseVeilCanvas() {
+    function setTransitionFlag(value) {
       if (doc.documentElement) {
-        doc.documentElement.dataset.sceneTransition = "idle";
-      }
-      if (veilCanvas) {
-        veilCanvas.width = 0;
-        veilCanvas.height = 0;
+        doc.documentElement.dataset.sceneTransition = value;
       }
     }
 
@@ -739,6 +718,10 @@
 
     function getGuardPalette(theme = currentTheme) {
       return PALETTES[`guard-${theme}`] || PALETTES["guard-dark"];
+    }
+
+    function getPaletteForProduct(product, theme = currentTheme) {
+      return product === "guard" ? getGuardPalette(theme) : getOnePalette(theme);
     }
 
     function rebuildSceneAssets() {
@@ -774,17 +757,11 @@
       pcbBaseLayer = buildPcbBaseLayer(doc, pcbBoard, getGuardPalette(), dpr);
       pcbBaseTheme = currentTheme;
       pcbPulses = [];
-
-      if (transition && veilCanvas && veilCtx) {
-        veilCanvas.width = Math.round(width * dpr);
-        veilCanvas.height = Math.round(height * dpr);
-        veilCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
     }
 
     function scheduleNextShootingStar(nowMs, quick = false) {
-      // One: calm occasional shooting star (~11-21 seconds, or quick welcome star on transition).
-      nextShootingAt = quick ? nowMs + 240 : nowMs + 11000 + Math.random() * 10000;
+      // One: calm occasional shooting star (~11-21 seconds, or gentle welcome star on transition).
+      nextShootingAt = quick ? nowMs + 360 : nowMs + 11000 + Math.random() * 10000;
     }
 
     function spawnShootingStar(nowMs) {
@@ -840,54 +817,22 @@
       if (!direction || !running) {
         return;
       }
-      ensureVeilCanvas();
-      if (veilCanvas && veilCtx) {
-        veilCanvas.width = Math.round(width * dpr);
-        veilCanvas.height = Math.round(height * dpr);
-        veilCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
-      if (doc.documentElement) {
-        doc.documentElement.dataset.sceneTransition = direction;
-      }
+      setTransitionFlag(direction);
 
-      // Build lightweight descending accent streams for the veil curtain.
-      transitionVeilStreams = [];
       if (direction === "to-guard") {
-        const count = Math.max(10, Math.min(18, Math.round(width / 92)));
-        for (let i = 0; i < count; i += 1) {
-          const baseX = ((i + 0.5) / count) * width + (Math.random() - 0.5) * 28;
-          const bendAt = 0.28 + Math.random() * 0.42;
-          const bendDir = Math.random() < 0.5 ? -1 : 1;
-          transitionVeilStreams.push({
-            x: baseX,
-            bendAt,
-            bendOffset: bendDir * (20 + Math.random() * 24),
-            delay: Math.random() * 0.16,
-            hasNode: i % 2 === 0,
-          });
-        }
-        // Power-on wave of electric pulses cascading down the Guard PCB
+        // Gentle, natural wave of 3 top-to-bottom electric pulses along the actual PCB traces
         pcbPulses = [];
-        for (let k = 0; k < 5; k += 1) {
+        for (let k = 0; k < 3; k += 1) {
           spawnPcbPulse(nowMs, {
-            startOffset: -k * 36,
-            speed: 310 + Math.random() * 70,
-            intensity: 1.1,
+            startOffset: -k * 55,
+            speed: 255 + Math.random() * 55,
+            intensity: 0.95,
+            preferMargin: true,
           });
         }
-        scheduleNextPcbPulse(nowMs + 800);
+        scheduleNextPcbPulse(nowMs + 1100);
       } else {
-        const count = Math.max(18, Math.min(32, Math.round(width / 54)));
-        for (let i = 0; i < count; i += 1) {
-          transitionVeilStreams.push({
-            x: Math.random() * width,
-            ry: Math.random() * 0.88,
-            size: 1.4 + Math.random() * 3.4,
-            sparkle: i % 4 === 0,
-            colorIndex: i % 4,
-          });
-        }
-        // Trigger a gentle welcome shooting star as the night sky unfurls from above
+        // Gentle welcome shooting star as the starry night sky rolls down in the background
         shootingStar = null;
         scheduleNextShootingStar(nowMs, true);
       }
@@ -1098,159 +1043,22 @@
       pcbPulses = remaining;
     }
 
-    function drawTransitionVeil(progress, wipeY) {
-      if (!veilCtx || !transition) {
-        return;
-      }
-      veilCtx.clearRect(0, 0, width, height);
-      const envelope = Math.sin(progress * Math.PI);
-      if (envelope <= 0.01) {
-        return;
-      }
+    function fillBackdropForProduct(targetCtx, product) {
+      const pal = getPaletteForProduct(product);
+      targetCtx.fillStyle = pal.bgColor;
+      targetCtx.fillRect(0, 0, width, height);
 
-      if (transition.direction === "to-guard") {
-        const pal = getGuardPalette();
-        const curtainH = Math.max(0, Math.min(height, wipeY));
+      const topGrad = targetCtx.createRadialGradient(width * 0.12, 0, 0, width * 0.12, 0, Math.max(width, height) * 0.62);
+      topGrad.addColorStop(0, pal.bgTintTop);
+      topGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      targetCtx.fillStyle = topGrad;
+      targetCtx.fillRect(0, 0, width, height);
 
-        // Top-to-bottom translucent cyber circuit veil
-        const veilGrad = veilCtx.createLinearGradient(0, Math.max(0, curtainH - 280), 0, curtainH);
-        veilGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
-        veilGrad.addColorStop(0.65, pal.veilMid);
-        veilGrad.addColorStop(1, pal.veilTop);
-        veilCtx.globalAlpha = envelope * 0.62;
-        veilCtx.fillStyle = veilGrad;
-        veilCtx.fillRect(0, 0, width, curtainH);
-
-        // Cascading vertical + 45° glowing circuit streams flowing from top down to wipeY
-        const [pr, pg, pb] = pal.pulsePrimary;
-        const [hr, hg, hb] = pal.pulseHead;
-        veilCtx.lineCap = "round";
-        veilCtx.lineJoin = "round";
-
-        for (let i = 0; i < transitionVeilStreams.length; i += 1) {
-          const s = transitionVeilStreams[i];
-          const localP = Math.max(0, Math.min(1, (progress - s.delay) / (1 - s.delay)));
-          const endY = localP * (height + 40);
-          if (endY <= 4) continue;
-          const startY = Math.max(0, endY - 220);
-          const bendY = height * s.bendAt;
-
-          const sGrad = veilCtx.createLinearGradient(s.x, startY, s.x, endY);
-          sGrad.addColorStop(0, `rgba(${pr}, ${pg}, ${pb}, 0)`);
-          sGrad.addColorStop(0.75, `rgba(${pr}, ${pg}, ${pb}, ${envelope * 0.55})`);
-          sGrad.addColorStop(1, `rgba(${hr}, ${hg}, ${hb}, ${envelope * 0.85})`);
-
-          veilCtx.globalAlpha = 1;
-          veilCtx.strokeStyle = sGrad;
-          veilCtx.lineWidth = 1.85;
-          veilCtx.beginPath();
-          const diagLen = Math.abs(s.bendOffset);
-          const afterBendY = bendY + diagLen;
-          const xAtY = (yy) => {
-            if (yy <= bendY) return s.x;
-            if (yy <= afterBendY) {
-              return s.x + s.bendOffset * ((yy - bendY) / Math.max(1, diagLen));
-            }
-            return s.x + s.bendOffset;
-          };
-          veilCtx.moveTo(xAtY(startY), startY);
-          if (startY < bendY && endY > bendY) {
-            veilCtx.lineTo(s.x, bendY);
-          }
-          if (startY < afterBendY && endY > afterBendY) {
-            veilCtx.lineTo(s.x + s.bendOffset, afterBendY);
-          }
-          const tipX = xAtY(endY);
-          veilCtx.lineTo(tipX, endY);
-          veilCtx.stroke();
-
-          // Leading electric bead & via ring at bottom of descending stream
-          veilCtx.fillStyle = `rgba(${hr}, ${hg}, ${hb}, ${envelope * 0.9})`;
-          veilCtx.beginPath();
-          veilCtx.arc(tipX, endY, s.hasNode ? 3.2 : 2.1, 0, Math.PI * 2);
-          veilCtx.fill();
-        }
-
-        // Crisp glowing cyan scan-wave edge along wipeY
-        const edgeGrad = veilCtx.createLinearGradient(0, wipeY - 18, 0, wipeY + 12);
-        edgeGrad.addColorStop(0, "rgba(102, 230, 255, 0)");
-        edgeGrad.addColorStop(0.65, pal.veilEdge);
-        edgeGrad.addColorStop(1, "rgba(102, 230, 255, 0)");
-        veilCtx.globalAlpha = envelope * 0.85;
-        veilCtx.fillStyle = edgeGrad;
-        veilCtx.fillRect(0, wipeY - 18, width, 30);
-      } else {
-        // Guard -> One: dreamy starry night sky cascading smoothly from top to bottom
-        const pal = getOnePalette();
-        const curtainH = Math.max(0, Math.min(height, wipeY));
-
-        const skyGrad = veilCtx.createLinearGradient(0, 0, 0, Math.max(1, curtainH));
-        skyGrad.addColorStop(0, pal.veilTop);
-        skyGrad.addColorStop(0.72, pal.veilMid);
-        skyGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-        veilCtx.globalAlpha = envelope * 0.68;
-        veilCtx.fillStyle = skyGrad;
-        veilCtx.fillRect(0, 0, width, curtainH);
-
-        // Shimmering stardust pouring down inside the unrolling night veil
-        veilCtx.globalAlpha = 1;
-        for (let i = 0; i < transitionVeilStreams.length; i += 1) {
-          const st = transitionVeilStreams[i];
-          const sy = st.ry * curtainH;
-          if (sy < 4 || sy > curtainH - 6) continue;
-          const rgb = pal.colors[st.colorIndex % pal.colors.length];
-          const edgeBoost = 1 - Math.abs(sy - curtainH * 0.72) / Math.max(1, curtainH);
-          const alpha = envelope * (0.35 + 0.5 * Math.max(0, edgeBoost));
-          if (st.sparkle) {
-            drawFourPointSparkle(veilCtx, st.x, sy, st.size * 1.4, rgb, alpha);
-          } else {
-            veilCtx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
-            veilCtx.beginPath();
-            veilCtx.arc(st.x, sy, st.size * 0.55, 0, Math.PI * 2);
-            veilCtx.fill();
-          }
-        }
-
-        // Gentle welcome shooting star gliding inside the unrolling starry sky veil
-        if (progress > 0.18 && progress < 0.84) {
-          const sp = (progress - 0.18) / 0.66;
-          const sx0 = width * 0.24;
-          const sy0 = Math.min(curtainH * 0.34, height * 0.16);
-          const sdx = Math.min(260, width * 0.22);
-          const sdy = 76;
-          const hx = sx0 + sdx * sp;
-          const hy = sy0 + sdy * sp;
-          const tf = Math.max(0, sp - 0.36);
-          const tx = sx0 + sdx * tf;
-          const ty = sy0 + sdy * tf;
-          const sf = Math.sin(sp * Math.PI) * pal.shootingMaxAlpha;
-          const [sr, sg, sb] = pal.shootingRgb;
-          const sGrad = veilCtx.createLinearGradient(hx, hy, tx, ty);
-          sGrad.addColorStop(0, `rgba(${sr}, ${sg}, ${sb}, ${sf})`);
-          sGrad.addColorStop(1, `rgba(${sr}, ${sg}, ${sb}, 0)`);
-          veilCtx.strokeStyle = sGrad;
-          veilCtx.lineWidth = 2;
-          veilCtx.lineCap = "round";
-          veilCtx.beginPath();
-          veilCtx.moveTo(hx, hy);
-          veilCtx.lineTo(tx, ty);
-          veilCtx.stroke();
-          veilCtx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${Math.min(1, sf * 1.4)})`;
-          veilCtx.beginPath();
-          veilCtx.arc(hx, hy, 2.2, 0, Math.PI * 2);
-          veilCtx.fill();
-        }
-
-        // Soft lavender aurora stardust edge along wipeY
-        const edgeGrad = veilCtx.createLinearGradient(0, wipeY - 26, 0, wipeY + 14);
-        edgeGrad.addColorStop(0, "rgba(186, 162, 255, 0)");
-        edgeGrad.addColorStop(0.6, pal.veilEdge);
-        edgeGrad.addColorStop(1, "rgba(186, 162, 255, 0)");
-        veilCtx.globalAlpha = envelope * 0.85;
-        veilCtx.fillStyle = edgeGrad;
-        veilCtx.fillRect(0, wipeY - 26, width, 40);
-      }
-      veilCtx.globalAlpha = 1;
+      const sideGrad = targetCtx.createRadialGradient(width * 0.92, height * 0.12, 0, width * 0.92, height * 0.12, Math.max(width, height) * 0.56);
+      sideGrad.addColorStop(0, pal.bgTintBottom);
+      sideGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      targetCtx.fillStyle = sideGrad;
+      targetCtx.fillRect(0, 0, width, height);
     }
 
     function drawSceneByProduct(targetCtx, product, dtSec, nowMs) {
@@ -1274,30 +1082,61 @@
         const rawProgress = (nowMs - transition.startAt) / transition.durationMs;
         if (rawProgress >= 1) {
           transition = null;
-          releaseVeilCanvas();
+          setTransitionFlag("idle");
           drawSceneByProduct(ctx, currentProduct, dtSec, nowMs);
           return;
         }
-        const eased = 1 - Math.pow(1 - Math.max(0, rawProgress), 3);
-        const wipeY = eased * height;
+        const t = Math.max(0, Math.min(1, rawProgress));
+        // Gentle cubic ease-in-out so the background glides naturally without snapping
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const feather = Math.min(200, Math.max(120, height * 0.22));
+        const wipeY = eased * (height + feather) - feather * 0.5;
+        const clampedY = Math.max(0, Math.min(height, wipeY));
 
-        // Top region (0 .. wipeY): newly revealed product background
+        // Bottom region (clampedY .. height): receding previous background + scene (strictly behind UI cards)
         ctx.save();
         ctx.beginPath();
-        ctx.rect(0, 0, width, wipeY);
+        ctx.rect(0, clampedY, width, Math.max(0, height - clampedY));
         ctx.clip();
+        fillBackdropForProduct(ctx, transition.fromProduct);
+        drawSceneByProduct(ctx, transition.fromProduct, dtSec * 0.45, nowMs);
+        ctx.restore();
+
+        // Top region (0 .. clampedY): newly flowing product background + scene from above
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, width, clampedY);
+        ctx.clip();
+        fillBackdropForProduct(ctx, transition.toProduct);
         drawSceneByProduct(ctx, transition.toProduct, dtSec, nowMs);
         ctx.restore();
 
-        // Bottom region (wipeY .. height): receding previous product background
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, wipeY, width, Math.max(0, height - wipeY));
-        ctx.clip();
-        drawSceneByProduct(ctx, transition.fromProduct, dtSec * 0.5, nowMs);
-        ctx.restore();
+        // Soft, wide feathered blend band at the background horizon (zero harsh line, strictly z-index: 0)
+        const envelope = Math.sin(t * Math.PI);
+        const toPal = getPaletteForProduct(transition.toProduct);
+        const fromPal = getPaletteForProduct(transition.fromProduct);
+        const halfFeather = feather * 0.55;
+        const blendTop = wipeY - halfFeather;
+        const blendBottom = wipeY + halfFeather;
 
-        drawTransitionVeil(eased, wipeY);
+        const baseBlend = ctx.createLinearGradient(0, blendTop, 0, blendBottom);
+        baseBlend.addColorStop(0, "rgba(0, 0, 0, 0)");
+        baseBlend.addColorStop(0.45, toPal.bgColor);
+        baseBlend.addColorStop(0.55, fromPal.bgColor);
+        baseBlend.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.save();
+        ctx.globalAlpha = 0.52 * envelope;
+        ctx.fillStyle = baseBlend;
+        ctx.fillRect(0, blendTop, width, feather * 1.1);
+
+        const softMist = ctx.createLinearGradient(0, blendTop, 0, blendBottom);
+        softMist.addColorStop(0, "rgba(0, 0, 0, 0)");
+        softMist.addColorStop(0.5, toPal.seamTint);
+        softMist.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.globalAlpha = envelope;
+        ctx.fillStyle = softMist;
+        ctx.fillRect(0, blendTop, width, feather * 1.1);
+        ctx.restore();
         return;
       }
 
@@ -1350,7 +1189,7 @@
       lastStepAt = 0;
       shootingStar = null;
       transition = null;
-      releaseVeilCanvas();
+      setTransitionFlag("idle");
 
       const nowMs = win.performance ? win.performance.now() : Date.now();
       scheduleNextShootingStar(nowMs);
@@ -1377,7 +1216,7 @@
       shootingStar = null;
       pcbPulses = [];
       transition = null;
-      releaseVeilCanvas();
+      setTransitionFlag("idle");
       setRootFlag("off");
       if (canvas) {
         canvas.width = 0;
