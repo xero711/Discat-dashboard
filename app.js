@@ -7081,10 +7081,7 @@ function renderDashboard() {
   const serverLabel = view === "host" ? page.eyebrow : canConfigure ? guild?.name ?? "" : "サーバー未選択";
   return `
     <div class="dashboard-grid">
-      <div class="dashboard-rail">
-        ${renderGuildList()}
-        ${renderFunctionSidebar()}
-      </div>
+      ${renderFunctionSidebar()}
       <div class="workspace">
         <div class="workspace-layout">
           <div class="workspace-main">
@@ -7094,6 +7091,7 @@ function renderDashboard() {
           </div>
         </div>
       </div>
+      ${renderGuildList()}
     </div>
   `;
 }
@@ -9817,10 +9815,7 @@ function renderGuardDashboard() {
       : selectedGuild?.name ?? (guardConfigurableGuilds().length ? "サーバーを選択" : "設定可能なサーバーなし");
   return `
     <div class="dashboard-grid dashboard-grid--guard">
-      <div class="dashboard-rail">
-        ${renderGuardGuildList()}
-        ${renderGuardFunctionSidebar()}
-      </div>
+      ${renderGuardFunctionSidebar()}
       <div class="workspace workspace--guard">
         <div class="workspace-layout workspace-layout--guard">
           <div class="workspace-main">
@@ -9830,6 +9825,7 @@ function renderGuardDashboard() {
           </div>
         </div>
       </div>
+      ${renderGuardGuildList()}
     </div>
   `;
 }

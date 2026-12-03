@@ -11448,13 +11448,13 @@ body.body--light input[type="checkbox"]:checked {
   color: var(--star);
 }
 
-/* ---------- Calm 2-Column Layout (Server Card + Categorized Menu | Workspace) ---------- */
+/* ---------- Balanced 3-Zone Layout (Left: Feature Menu | Center: Workspace | Right: Server List) ---------- */
 
 .dashboard-grid {
   display: grid;
-  grid-template-columns: 304px minmax(0, 1fr);
-  grid-template-areas: "rail main";
-  gap: 28px;
+  grid-template-columns: 272px minmax(0, 1fr) 280px;
+  grid-template-areas: "nav main guild";
+  gap: 24px;
   align-items: start;
 }
 
@@ -11463,209 +11463,19 @@ body.body--light input[type="checkbox"]:checked {
   grid-template-areas: "main";
 }
 
-.dashboard-rail {
-  grid-area: rail;
+/* Matching plush sticky cards on Left (Feature Menu) & Right (Server List) */
+.function-sidebar,
+.guild-list {
   position: sticky;
   top: var(--rail-top);
   display: grid;
   align-content: start;
-  gap: 14px;
   min-width: 0;
   max-height: calc(100vh - var(--rail-top) - 18px);
   max-height: calc(100dvh - var(--rail-top) - 18px);
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 4px 18px 2px;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--accent) 32%, transparent) transparent;
-}
-
-.dashboard-rail > * {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.dashboard-rail::-webkit-scrollbar {
-  width: 6px;
-}
-
-.dashboard-rail::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
-}
-
-/* Inside the unified left rail, guild-list and function-sidebar no longer need separate sticky scrollboxes */
-.dashboard-rail .guild-list,
-.dashboard-rail .function-sidebar {
-  position: static;
-  max-height: none;
-  overflow: visible;
-  padding: 0;
-  grid-area: auto;
-  min-width: 0;
-}
-
-/* ① Always-tidy 2-Row Server Switcher Card (roomy full-width guild name, zero truncation) */
-.dashboard-rail .guild-list__header {
-  display: none;
-}
-
-.dashboard-rail .guild-switcher {
-  display: grid;
-  grid-template-columns: 22px 16px minmax(0, 1fr) auto;
-  grid-template-rows: auto auto auto;
-  align-items: center;
-  column-gap: 8px;
-  row-gap: 3px;
-  width: 100%;
-  min-width: 0;
-  min-height: 78px;
-  border: 1.5px solid var(--border);
-  border-radius: var(--r-lg);
-  padding: 11px 12px;
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-  box-shadow:
-    inset 0 1px 0 var(--surface-sheen),
-    0 8px 20px color-mix(in srgb, var(--shadow-ink) 16%, transparent);
-  transition: border-color 160ms ease, background-color 160ms ease, transform 180ms var(--ease-bounce);
-}
-
-.dashboard-rail .guild-switcher:hover {
-  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
-  background: var(--surface-2);
-  transform: translateY(-1px);
-}
-
-.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-switcher {
-  border-color: var(--accent);
-  border-bottom-left-radius: var(--r-sm);
-  border-bottom-right-radius: var(--r-sm);
-}
-
-.dashboard-rail .guild-switcher > .rail-step {
-  grid-column: 1;
-  grid-row: 1;
-  width: 22px;
-  height: 22px;
-  font-size: 0.72rem;
-}
-
-.dashboard-rail .guild-switcher__copy {
-  display: contents;
-}
-
-.dashboard-rail .guild-switcher__copy > small {
-  grid-column: 2 / 4;
-  grid-row: 1;
-  color: var(--muted-2);
-  font-size: var(--fs-micro);
-  font-weight: 700;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-
-.dashboard-rail .guild-switcher__action {
-  grid-column: 4;
-  grid-row: 1;
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  min-height: 28px;
-  border-radius: var(--r-pill);
-  padding: 0 9px 0 11px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-  font-size: var(--fs-micro);
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.dashboard-rail .guild-switcher__action .svg-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.dashboard-rail .guild-switcher > .guild-row__icon {
-  grid-column: 1 / 3;
-  grid-row: 2 / 4;
-  width: 40px;
-  height: 40px;
-  margin-top: 4px;
-  border-radius: 13px;
-}
-
-.dashboard-rail .guild-switcher__copy > strong {
-  grid-column: 3 / 5;
-  grid-row: 2;
-  min-width: 0;
-  margin-top: 4px;
-  overflow: hidden;
-  color: var(--text-strong);
-  font-size: var(--fs-md);
-  font-weight: 700;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dashboard-rail .guild-switcher__copy > span {
-  grid-column: 3 / 5;
-  grid-row: 3;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted-2);
-  font-size: var(--fs-micro);
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dashboard-rail .guild-list--collapsed .guild-list__status,
-.dashboard-rail .guild-list--collapsed .guild-list__body {
-  display: none;
-}
-
-.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__status,
-.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__body {
-  min-width: 0;
-  border: 1.5px solid var(--accent);
-  border-top: 0;
-  padding: 10px 10px 12px;
-  background: var(--surface);
-}
-
-.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__status {
-  margin: 0;
-  border-radius: 0;
-}
-
-.dashboard-rail .guild-list__status-footer {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  max-height: 360px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  border-radius: 0 0 var(--r-lg) var(--r-lg);
-  box-shadow: var(--shadow);
-}
-
-.dashboard-rail .guild-row {
-  width: 100%;
-  min-width: 0;
-}
-
-/* ② Categorized Feature Menu inside a soft plush container */
-.dashboard-rail .function-sidebar {
   border: 1px solid var(--line);
   border-radius: var(--r-xl);
   padding: 14px 12px;
@@ -11673,9 +11483,76 @@ body.body--light input[type="checkbox"]:checked {
   box-shadow:
     inset 0 1px 0 var(--surface-sheen),
     0 10px 26px color-mix(in srgb, var(--shadow-ink) 16%, transparent);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 32%, transparent) transparent;
 }
 
-.dashboard-rail .function-sidebar__label {
+.function-sidebar {
+  grid-area: nav;
+}
+
+.guild-list {
+  grid-area: guild;
+  gap: 8px;
+}
+
+.function-sidebar::-webkit-scrollbar,
+.guild-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.function-sidebar::-webkit-scrollbar-thumb,
+.guild-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* Right-side Server List Header & Rows on Desktop */
+.guild-list__header {
+  display: block;
+  padding: 0 6px 8px;
+  margin-bottom: 2px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.guild-switcher {
+  display: none;
+}
+
+.guild-list__status-footer {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guild-list__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.guild-row {
+  width: 100%;
+  min-width: 0;
+  border-radius: 15px;
+  transition: background-color 150ms ease, transform 180ms var(--ease-bounce), box-shadow 150ms ease;
+}
+
+.guild-row:hover {
+  transform: translateX(-2px);
+}
+
+.guild-row--selected,
+.guild-row--selected:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 72%, transparent),
+    0 6px 16px color-mix(in srgb, var(--accent) 18%, transparent);
+  transform: none;
+}
+
+/* Left-side Categorized Feature Menu Header */
+.function-sidebar__label {
   padding: 0 6px 6px;
   margin-bottom: 2px;
   border-bottom: 1px dashed var(--line);
@@ -11791,9 +11668,9 @@ body.body--light input[type="checkbox"]:checked {
 /* ---------- Workspace Header & Cute Mascot Helper Bubble ---------- */
 
 .workspace__title {
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 340px);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 16px 24px;
+  gap: 14px;
 }
 
 .workspace__eyebrow {
@@ -12108,34 +11985,19 @@ input[type="checkbox"]:checked {
 
 @media (max-width: 1180px) {
   .dashboard-grid {
-    grid-template-columns: 276px minmax(0, 1fr);
-    grid-template-areas: "rail main";
-    gap: 20px;
-  }
-
-  .workspace__title {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 860px) {
-  .dashboard-grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 248px minmax(0, 1fr);
     grid-template-areas:
-      "rail"
-      "main";
-    gap: 14px;
+      "nav guild"
+      "nav main";
+    gap: 14px 20px;
   }
 
-  .dashboard-rail {
+  /* Compact right-side server switcher card above workspace on medium screens */
+  .guild-list {
     position: static;
     max-height: none;
     overflow: visible;
-    padding: 0;
-    gap: 10px;
-  }
-
-  .dashboard-rail .function-sidebar {
+    gap: 0;
     border: 0;
     border-radius: 0;
     padding: 0;
@@ -12143,19 +12005,197 @@ input[type="checkbox"]:checked {
     box-shadow: none;
   }
 
-  .dashboard-rail .function-sidebar--open .function-sidebar__items {
+  .guild-list__header {
+    display: none;
+  }
+
+  .guild-switcher {
+    display: grid;
+    grid-template-columns: 22px 16px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 3px;
+    width: 100%;
+    min-width: 0;
+    min-height: 76px;
+    border: 1.5px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 11px 14px;
+    background: var(--surface);
+    color: var(--text);
+    text-align: left;
+    box-shadow:
+      inset 0 1px 0 var(--surface-sheen),
+      0 8px 20px color-mix(in srgb, var(--shadow-ink) 14%, transparent);
+    transition: border-color 160ms ease, background-color 160ms ease, transform 180ms var(--ease-bounce);
+  }
+
+  .guild-switcher:hover {
+    border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+    background: var(--surface-2);
+    transform: translateY(-1px);
+  }
+
+  .guild-list:not(.guild-list--collapsed) .guild-switcher {
+    border-color: var(--accent);
+    border-bottom-left-radius: var(--r-sm);
+    border-bottom-right-radius: var(--r-sm);
+  }
+
+  .guild-switcher > .rail-step {
+    grid-column: 1;
+    grid-row: 1;
+    width: 22px;
+    height: 22px;
+    font-size: 0.72rem;
+  }
+
+  .guild-switcher__copy {
+    display: contents;
+  }
+
+  .guild-switcher__copy > small {
+    grid-column: 2 / 4;
+    grid-row: 1;
+    color: var(--muted-2);
+    font-size: var(--fs-micro);
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+
+  .guild-switcher__action {
+    grid-column: 4;
+    grid-row: 1;
+    justify-self: end;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 28px;
+    border-radius: var(--r-pill);
+    padding: 0 9px 0 11px;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+    font-size: var(--fs-micro);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .guild-switcher__action .svg-icon {
+    width: 14px;
+    height: 14px;
+  }
+
+  .guild-switcher > .guild-row__icon {
+    grid-column: 1 / 3;
+    grid-row: 2 / 4;
+    width: 40px;
+    height: 40px;
+    margin-top: 4px;
+    border-radius: 13px;
+  }
+
+  .guild-switcher__copy > strong {
+    grid-column: 3 / 5;
+    grid-row: 2;
+    min-width: 0;
+    margin-top: 4px;
+    overflow: hidden;
+    color: var(--text-strong);
+    font-size: var(--fs-md);
+    font-weight: 700;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .guild-switcher__copy > span {
+    grid-column: 3 / 5;
+    grid-row: 3;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted-2);
+    font-size: var(--fs-micro);
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .guild-list--collapsed .guild-list__status,
+  .guild-list--collapsed .guild-list__body {
+    display: none;
+  }
+
+  .guild-list:not(.guild-list--collapsed) .guild-list__status,
+  .guild-list:not(.guild-list--collapsed) .guild-list__body {
+    min-width: 0;
+    border: 1.5px solid var(--accent);
+    border-top: 0;
+    padding: 10px 12px 12px;
+    background: var(--surface);
+  }
+
+  .guild-list:not(.guild-list--collapsed) .guild-list__status {
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .guild-list:not(.guild-list--collapsed) .guild-list__body {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    align-items: start;
+    gap: 8px 14px;
+    max-height: 360px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border-radius: 0 0 var(--r-lg) var(--r-lg);
+    box-shadow: var(--shadow);
+  }
+
+  .guild-list:not(.guild-list--collapsed) .guild-section {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 860px) {
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "guild"
+      "nav"
+      "main";
+    gap: 12px;
+  }
+
+  .function-sidebar {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .guild-list:not(.guild-list--collapsed) .guild-list__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .function-sidebar--open .function-sidebar__items {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 
-  .dashboard-rail .function-sidebar--open .nav-group__items {
+  .function-sidebar--open .nav-group__items {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
 
-  .dashboard-rail .function-sidebar--open .function-nav-item {
+  .function-sidebar--open .function-nav-item {
     grid-template-columns: 34px minmax(0, 1fr) auto;
   }
 
@@ -12207,7 +12247,7 @@ input[type="checkbox"]:checked {
 }
 
 @media (max-width: 460px) {
-  .dashboard-rail .function-sidebar--open .nav-group__items {
+  .function-sidebar--open .nav-group__items {
     grid-template-columns: minmax(0, 1fr);
   }
 }
