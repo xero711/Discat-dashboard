@@ -11138,3 +11138,1082 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Discat Design System v3 — "Starry Pastel Moon-Cat"
+   Intuitive 2-column layout, categorized sidebar with live ON/OFF pills,
+   progressive disclosure folds, adorable mascot helper, and Light/Dark themes.
+   ========================================================================== */
+
+:root {
+  --r-lg: 22px;
+  --r-xl: 28px;
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --surface-sheen: rgba(255, 255, 255, 0.11);
+  --aurora-a: rgba(196, 172, 255, 0.22);
+  --aurora-b: rgba(255, 166, 214, 0.16);
+  --aurora-c: rgba(255, 224, 140, 0.11);
+}
+
+html[data-dashboard-product="guard"],
+body.body--guard,
+.app-shell--guard {
+  --aurora-a: rgba(132, 212, 255, 0.22);
+  --aurora-b: rgba(136, 240, 210, 0.15);
+  --aurora-c: rgba(255, 224, 140, 0.1);
+}
+
+/* Soft starry aurora backdrop (dark pastel night) */
+body {
+  background:
+    radial-gradient(640px 420px at 8% -4%, var(--aurora-a), transparent 72%),
+    radial-gradient(580px 420px at 94% 6%, var(--aurora-b), transparent 72%),
+    radial-gradient(520px 380px at 52% 104%, var(--aurora-c), transparent 74%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* ---------- ☀️ Fluffy Pastel Light Theme ("ふわふわパステル") ---------- */
+
+html[data-dashboard-theme="light"],
+body.body--light,
+body.body--light .app-shell,
+body.body--light .app-shell--guest {
+  color-scheme: light;
+  --bg: #f8f3ff;
+  --bg-deep: #efe7ff;
+  --surface: #ffffff;
+  --surface-2: #faf6ff;
+  --surface-3: #f2ebff;
+  --inset: #f4eeff;
+  --border: #dfd3fa;
+  --line: #ebe2fc;
+  --haze: #4b3880;
+  --well: #ede4ff;
+  --text: #352958;
+  --text-strong: #211640;
+  --muted: #65578c;
+  --muted-2: #7e70a6;
+  --accent: #7f61ff;
+  --accent-strong: #6846f5;
+  --accent-ink: #ffffff;
+  --pink: #ee6eb4;
+  --purple: #7f61ff;
+  --cyan: #3a9ee8;
+  --amber: #c7820a;
+  --star: #ffcf5c;
+  --star-hover: #ffdb80;
+  --star-ink: #3c2704;
+  --success: #18966c;
+  --danger: #d94369;
+  --shadow-ink: #5a4499;
+  --panel: var(--surface);
+  --panel-strong: var(--surface-2);
+  --panel-soft: rgba(127, 97, 255, 0.06);
+  --shadow: 0 12px 32px rgba(102, 76, 173, 0.1);
+  --shadow-pop: 0 20px 48px rgba(88, 63, 155, 0.16);
+  --ring: 0 0 0 3px rgba(127, 97, 255, 0.34);
+  --surface-sheen: rgba(255, 255, 255, 0.9);
+  --aurora-a: rgba(196, 174, 255, 0.34);
+  --aurora-b: rgba(255, 186, 224, 0.3);
+  --aurora-c: rgba(255, 232, 168, 0.28);
+  --st-peach: #ff9c7d;
+  --st-lavender: #8b72ff;
+  --st-mint: #3ec69c;
+  --st-star: #f2b438;
+  --st-pink: #f076b8;
+  --st-sky: #4ba8f0;
+  --st-lime: #88bd3e;
+  --st-slate: #897eb0;
+  --st-coral: #f06e84;
+  --sticker-ink: #ffffff;
+}
+
+html[data-dashboard-theme="light"][data-dashboard-product="guard"],
+body.body--light.body--guard,
+body.body--light .app-shell--guard,
+body.body--light .app-shell--guard.app-shell--guest {
+  color-scheme: light;
+  --bg: #eef7ff;
+  --bg-deep: #e2f0ff;
+  --surface: #ffffff;
+  --surface-2: #f5faff;
+  --surface-3: #e8f3ff;
+  --inset: #eef6ff;
+  --border: #c8def7;
+  --line: #dcebfa;
+  --haze: #234978;
+  --well: #e3effc;
+  --text: #1c3557;
+  --text-strong: #0d213d;
+  --muted: #4c698f;
+  --muted-2: #6482a8;
+  --accent: #2c86e8;
+  --accent-strong: #1c70cf;
+  --accent-ink: #ffffff;
+  --pink: #29b5b0;
+  --purple: #2c86e8;
+  --cyan: #2c86e8;
+  --amber: #c7820a;
+  --success: #16946c;
+  --danger: #d94369;
+  --shadow-ink: #27568f;
+  --panel: var(--surface);
+  --panel-strong: var(--surface-2);
+  --shadow: 0 12px 32px rgba(42, 98, 168, 0.1);
+  --shadow-pop: 0 20px 48px rgba(34, 84, 148, 0.16);
+  --ring: 0 0 0 3px rgba(44, 134, 232, 0.32);
+  --aurora-a: rgba(154, 212, 255, 0.38);
+  --aurora-b: rgba(154, 240, 214, 0.32);
+  --aurora-c: rgba(255, 232, 168, 0.26);
+  --sticker-ink: #ffffff;
+}
+
+html[data-dashboard-theme="light"] body::before,
+body.body--light::before {
+  background:
+    radial-gradient(2.5px 2.5px at 30px 44px, rgba(160, 128, 255, 0.35), transparent 70%),
+    radial-gradient(2px 2px at 140px 96px, rgba(255, 140, 198, 0.35), transparent 70%),
+    radial-gradient(2.5px 2.5px at 220px 176px, rgba(255, 198, 84, 0.42), transparent 70%),
+    radial-gradient(2px 2px at 80px 220px, rgba(114, 196, 255, 0.35), transparent 70%);
+  background-size: 300px 280px;
+  opacity: 0.7;
+}
+
+body.body--light .app-shell--guest {
+  color: var(--text);
+}
+
+body.body--light .login-panel,
+body.body--light .app-shell--guest .login-panel {
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+body.body--light .app-shell--guest .login-panel::before {
+  opacity: 0.28;
+}
+
+body.body--light .login-panel h2,
+body.body--light .app-shell--guest .login-panel h2 {
+  color: var(--text-strong);
+  text-shadow: none;
+}
+
+body.body--light .login-panel p,
+body.body--light .app-shell--guest .login-panel p {
+  color: var(--muted);
+}
+
+body.body--light .topbar {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border-bottom-color: var(--line);
+}
+
+body.body--light input[type="checkbox"]:not(:checked) {
+  background: color-mix(in srgb, var(--haze) 22%, transparent);
+}
+
+body.body--light input[type="checkbox"]:checked {
+  background: var(--success);
+}
+
+/* Tokenized Guest, Verification & Legacy Sub-cards (Crisp in Both Dark & Light) */
+.security-verification,
+.app-shell--guest .security-verification {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--inset);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 var(--surface-sheen);
+}
+
+.security-verification--verified,
+.app-shell--guest .security-verification--verified {
+  border-color: color-mix(in srgb, var(--success) 44%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, var(--inset));
+}
+
+.security-verification--error,
+.app-shell--guest .security-verification--error {
+  border-color: color-mix(in srgb, var(--danger) 46%, transparent);
+  background: color-mix(in srgb, var(--danger) 9%, var(--inset));
+  color: var(--text-strong);
+}
+
+.security-verification--error > .svg-icon {
+  color: var(--danger);
+}
+
+.guest-connection--online {
+  border-color: color-mix(in srgb, var(--success) 38%, transparent);
+  background: color-mix(in srgb, var(--success) 9%, var(--inset));
+}
+
+.guest-connection--error {
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  background: color-mix(in srgb, var(--danger) 9%, var(--inset));
+}
+
+.guest-connection > button {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-strong);
+}
+
+.guest-connection > button:hover,
+.guest-connection > button:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.guest-product-chooser {
+  width: min(100%, 660px);
+}
+
+.guest-product-card {
+  gap: 8px;
+  padding: 10px;
+}
+
+.guest-product-card small {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.guest-connection small {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.icon-button--primary:disabled {
+  opacity: 0.72;
+}
+
+.guard-moderation-advanced,
+.guard-moderation-rule-selector,
+.guard-registry-case details {
+  border-color: var(--border);
+  background: var(--inset);
+}
+
+/* ---------- Topbar & Theme Toggle ---------- */
+
+.topbar {
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--shadow-ink) 14%, transparent);
+}
+
+.brand__mascot {
+  border-radius: 16px;
+  box-shadow:
+    0 0 0 2.5px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 6px 16px color-mix(in srgb, var(--accent) 26%, transparent);
+  transition: transform 260ms var(--ease-bounce), box-shadow 220ms ease;
+}
+
+.brand:hover .brand__mascot {
+  transform: translateY(-2px) rotate(-4deg) scale(1.06);
+}
+
+.product-switcher {
+  border: 1.5px solid var(--border);
+  box-shadow: inset 0 2px 6px color-mix(in srgb, var(--shadow-ink) 18%, transparent);
+}
+
+.product-switcher__item--active,
+.product-switcher__item--active:hover {
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.theme-toggle-button {
+  min-height: 42px;
+  padding: 0 14px;
+  border-color: color-mix(in srgb, var(--border) 90%, transparent);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+
+.theme-toggle-button:hover {
+  border-color: var(--star);
+  color: var(--text-strong);
+}
+
+.theme-toggle-button .svg-icon {
+  color: var(--star);
+}
+
+/* ---------- Calm 2-Column Layout (Server Card + Categorized Menu | Workspace) ---------- */
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: 304px minmax(0, 1fr);
+  grid-template-areas: "rail main";
+  gap: 28px;
+  align-items: start;
+}
+
+.dashboard-grid--user {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "main";
+}
+
+.dashboard-rail {
+  grid-area: rail;
+  position: sticky;
+  top: var(--rail-top);
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  max-height: calc(100vh - var(--rail-top) - 18px);
+  max-height: calc(100dvh - var(--rail-top) - 18px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 18px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 32%, transparent) transparent;
+}
+
+.dashboard-rail > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dashboard-rail::-webkit-scrollbar {
+  width: 6px;
+}
+
+.dashboard-rail::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* Inside the unified left rail, guild-list and function-sidebar no longer need separate sticky scrollboxes */
+.dashboard-rail .guild-list,
+.dashboard-rail .function-sidebar {
+  position: static;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  grid-area: auto;
+  min-width: 0;
+}
+
+/* ① Always-tidy 2-Row Server Switcher Card (roomy full-width guild name, zero truncation) */
+.dashboard-rail .guild-list__header {
+  display: none;
+}
+
+.dashboard-rail .guild-switcher {
+  display: grid;
+  grid-template-columns: 22px 16px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 3px;
+  width: 100%;
+  min-width: 0;
+  min-height: 78px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 11px 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  box-shadow:
+    inset 0 1px 0 var(--surface-sheen),
+    0 8px 20px color-mix(in srgb, var(--shadow-ink) 16%, transparent);
+  transition: border-color 160ms ease, background-color 160ms ease, transform 180ms var(--ease-bounce);
+}
+
+.dashboard-rail .guild-switcher:hover {
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  background: var(--surface-2);
+  transform: translateY(-1px);
+}
+
+.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-switcher {
+  border-color: var(--accent);
+  border-bottom-left-radius: var(--r-sm);
+  border-bottom-right-radius: var(--r-sm);
+}
+
+.dashboard-rail .guild-switcher > .rail-step {
+  grid-column: 1;
+  grid-row: 1;
+  width: 22px;
+  height: 22px;
+  font-size: 0.72rem;
+}
+
+.dashboard-rail .guild-switcher__copy {
+  display: contents;
+}
+
+.dashboard-rail .guild-switcher__copy > small {
+  grid-column: 2 / 4;
+  grid-row: 1;
+  color: var(--muted-2);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.dashboard-rail .guild-switcher__action {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 28px;
+  border-radius: var(--r-pill);
+  padding: 0 9px 0 11px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dashboard-rail .guild-switcher__action .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dashboard-rail .guild-switcher > .guild-row__icon {
+  grid-column: 1 / 3;
+  grid-row: 2 / 4;
+  width: 40px;
+  height: 40px;
+  margin-top: 4px;
+  border-radius: 13px;
+}
+
+.dashboard-rail .guild-switcher__copy > strong {
+  grid-column: 3 / 5;
+  grid-row: 2;
+  min-width: 0;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-rail .guild-switcher__copy > span {
+  grid-column: 3 / 5;
+  grid-row: 3;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-2);
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-rail .guild-list--collapsed .guild-list__status,
+.dashboard-rail .guild-list--collapsed .guild-list__body {
+  display: none;
+}
+
+.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__status,
+.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__body {
+  min-width: 0;
+  border: 1.5px solid var(--accent);
+  border-top: 0;
+  padding: 10px 10px 12px;
+  background: var(--surface);
+}
+
+.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__status {
+  margin: 0;
+  border-radius: 0;
+}
+
+.dashboard-rail .guild-list__status-footer {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dashboard-rail .guild-list:not(.guild-list--collapsed) .guild-list__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  max-height: 360px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+  box-shadow: var(--shadow);
+}
+
+.dashboard-rail .guild-row {
+  width: 100%;
+  min-width: 0;
+}
+
+/* ② Categorized Feature Menu inside a soft plush container */
+.dashboard-rail .function-sidebar {
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  padding: 14px 12px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--surface-sheen),
+    0 10px 26px color-mix(in srgb, var(--shadow-ink) 16%, transparent);
+}
+
+.dashboard-rail .function-sidebar__label {
+  padding: 0 6px 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.nav-group {
+  display: grid;
+  gap: 3px;
+}
+
+.nav-group + .nav-group {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--line) 85%, transparent);
+}
+
+.nav-group__label {
+  padding: 0 8px 2px;
+  color: var(--muted-2);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.nav-group__items {
+  display: grid;
+  gap: 3px;
+}
+
+.function-nav-item {
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  border-radius: 15px;
+  padding: 5px 10px 5px 6px;
+  transition: background-color 150ms ease, transform 180ms var(--ease-bounce), box-shadow 150ms ease;
+}
+
+.function-nav-item:hover {
+  transform: translateX(2px);
+}
+
+.function-nav-item--active,
+.function-nav-item--active:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 72%, transparent),
+    0 6px 16px color-mix(in srgb, var(--accent) 18%, transparent);
+  transform: none;
+}
+
+.function-nav-item > .svg-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  padding: 8px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--sticker) 28%, transparent),
+    color-mix(in srgb, var(--sticker) 12%, transparent)
+  );
+  transition: transform 220ms var(--ease-bounce), background-color 160ms ease, color 160ms ease;
+}
+
+.function-nav-item:hover > .svg-icon {
+  transform: scale(1.08) rotate(-4deg);
+}
+
+.function-nav-item--active > .svg-icon {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--sticker) 92%, #ffffff),
+    var(--sticker)
+  );
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--sticker) 36%, transparent);
+}
+
+/* Single crisp line in sidebar — full description lives in workspace header & mascot bubble */
+.function-nav-item__body > span {
+  display: none;
+}
+
+.function-nav-item__body > strong {
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+}
+
+.nav-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  border-radius: var(--r-pill);
+  padding: 0 7px;
+  font-size: 0.6875rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+
+.nav-status-pill--on {
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  color: var(--success);
+}
+
+.nav-status-pill--partial {
+  background: color-mix(in srgb, var(--star) 22%, transparent);
+  color: var(--amber);
+}
+
+/* ---------- Workspace Header & Cute Mascot Helper Bubble ---------- */
+
+.workspace__title {
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 340px);
+  align-items: center;
+  gap: 16px 24px;
+}
+
+.workspace__eyebrow {
+  padding: 4px 14px 4px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.mascot-helper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: 22px;
+  padding: 10px 14px 10px 10px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 12%, var(--surface)),
+    color-mix(in srgb, var(--pink) 8%, var(--surface))
+  );
+  box-shadow:
+    inset 0 1px 0 var(--surface-sheen),
+    0 8px 20px color-mix(in srgb, var(--shadow-ink) 14%, transparent);
+}
+
+.mascot-helper__avatar {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 46px;
+  border-radius: 16px;
+  object-fit: cover;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 6px 14px color-mix(in srgb, var(--accent) 22%, transparent);
+  transition: transform 260ms var(--ease-bounce);
+}
+
+.mascot-helper:hover .mascot-helper__avatar {
+  transform: translateY(-3px) rotate(-5deg) scale(1.06);
+}
+
+.mascot-helper__bubble {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+/* ---------- Slim Cheerful Next Steps Ribbon ---------- */
+
+.next-steps {
+  border: 1.5px solid color-mix(in srgb, var(--star) 32%, var(--line));
+  border-radius: var(--r-lg);
+  padding: 12px 16px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--star) 9%, var(--surface)),
+    color-mix(in srgb, var(--accent) 7%, var(--surface))
+  );
+  box-shadow: inset 0 1px 0 var(--surface-sheen);
+}
+
+.next-steps--collapsed {
+  padding: 10px 14px;
+}
+
+.next-steps__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.next-steps__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.next-steps__peek strong {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.next-steps__count {
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, transparent);
+  background: color-mix(in srgb, var(--star) 26%, var(--surface));
+  color: var(--text-strong);
+  font-weight: 800;
+}
+
+.next-steps__count--clear {
+  border-color: color-mix(in srgb, var(--success) 38%, transparent);
+  background: color-mix(in srgb, var(--success) 18%, var(--surface));
+  color: var(--success);
+}
+
+/* ---------- Plush Marshmallow Panels & Cards ---------- */
+
+.settings-panel {
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-xl);
+  padding: 26px;
+  background: var(--surface);
+  box-shadow:
+    inset 0 1px 0 var(--surface-sheen),
+    var(--shadow);
+}
+
+.settings-panel__header > .panel-heading > .svg-icon {
+  border-radius: 15px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--accent) 26%, transparent),
+    color-mix(in srgb, var(--pink) 16%, transparent)
+  );
+}
+
+/* Hide redundant repeated server card inside Guard forms (already shown in sidebar + header eyebrow) */
+.settings-panel .guard-selected-server {
+  display: none;
+}
+
+/* Soften info/privacy note banners into gentle pastel ribbons */
+.guard-privacy-note {
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  border-radius: var(--r-md);
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--inset));
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.guard-privacy-note .svg-icon {
+  color: var(--accent);
+}
+
+/* ---------- Progressive Disclosure: Cute Folds & Smart ON/OFF Cards ---------- */
+
+.cute-advanced-fold {
+  grid-column: 1 / -1;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 34%, var(--border));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--inset) 75%, transparent);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.cute-advanced-fold[open] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--inset) 92%, transparent);
+}
+
+.cute-advanced-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 10px 14px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cute-advanced-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cute-advanced-fold > summary > span {
+  flex: 1 1 auto;
+}
+
+.cute-advanced-fold > summary > .svg-icon:first-child {
+  color: var(--accent);
+  width: 17px;
+  height: 17px;
+}
+
+.cute-advanced-fold > summary > .svg-icon:last-child {
+  color: var(--muted-2);
+  width: 16px;
+  height: 16px;
+  transition: transform 200ms var(--ease);
+}
+
+.cute-advanced-fold[open] > summary > .svg-icon:last-child {
+  transform: rotate(180deg);
+}
+
+.cute-advanced-fold > summary:hover {
+  color: var(--text-strong);
+}
+
+.cute-advanced-fold__body {
+  padding: 4px 14px 16px;
+  border-top: 1px solid var(--line);
+  margin-top: 2px;
+  padding-top: 14px;
+}
+
+/* Guard Moderation & Logging cards: compact while OFF, smoothly open when flipped ON */
+.guard-card-details {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 14px;
+}
+
+.guard-moderation-card:not(.guard-logging-card):not(:has(input[data-guard-moderation-field="enabled"]:checked)) .guard-card-details,
+.guard-logging-card:not(:has(input[data-guard-logging-field="enabled"]:checked)) .guard-card-details {
+  display: none;
+}
+
+.guard-moderation-grid > .guard-moderation-card,
+.guard-logging-grid > .guard-logging-card {
+  border: 1.5px solid var(--line) !important;
+  border-radius: var(--r-lg) !important;
+  padding: 18px !important;
+  background: color-mix(in srgb, var(--inset) 52%, var(--surface)) !important;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.guard-moderation-grid > .guard-moderation-card:not(.guard-logging-card):has(input[data-guard-moderation-field="enabled"]:checked),
+.guard-logging-grid > .guard-logging-card:has(input[data-guard-logging-field="enabled"]:checked) {
+  border-color: color-mix(in srgb, var(--success) 48%, var(--line)) !important;
+  background: color-mix(in srgb, var(--success) 5%, var(--surface)) !important;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--success) 10%, transparent);
+}
+
+/* Cute Preset Buttons on Security Shield */
+.guard-security-preset-button {
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 14px 16px;
+  background: var(--inset);
+  transition: border-color 160ms ease, background-color 160ms ease, transform 200ms var(--ease-bounce), box-shadow 160ms ease;
+}
+
+.guard-security-preset-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-2);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.guard-security-preset-button--active {
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, var(--surface-2));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--success) 50%, transparent),
+    0 8px 22px color-mix(in srgb, var(--success) 16%, transparent);
+}
+
+/* ---------- Bouncy Candy Toggles & Tactile Polish ---------- */
+
+input[type="checkbox"]::before {
+  transition: transform 240ms var(--ease-bounce), box-shadow 180ms ease;
+}
+
+input[type="checkbox"]:checked {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
+}
+
+.field:has(> input[type="checkbox"]),
+.switch-row,
+.toggle-row,
+.guard-verification-toggle {
+  border-radius: 16px;
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.field:has(> input[type="checkbox"]:checked),
+.switch-row:has(input[type="checkbox"]:checked),
+.toggle-row:has(input[type="checkbox"]:checked),
+.guard-verification-toggle:has(input[type="checkbox"]:checked) {
+  background: color-mix(in srgb, var(--success) 7%, var(--inset));
+  border-color: color-mix(in srgb, var(--success) 48%, transparent);
+}
+
+/* Cute Guest Portal Floating Mascots */
+.guest-mascot {
+  border: 2px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: 0 16px 38px color-mix(in srgb, var(--accent) 20%, transparent);
+  animation: mascot-gentle-bob 4.8s ease-in-out infinite;
+}
+
+.guest-mascot--guard {
+  animation-delay: -2.4s;
+}
+
+@keyframes mascot-gentle-bob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+/* ---------- Responsive Refinements ---------- */
+
+@media (max-width: 1220px) {
+  .theme-toggle-button > span {
+    display: none;
+  }
+
+  .theme-toggle-button {
+    width: 42px;
+    padding: 0;
+  }
+}
+
+@media (max-width: 1180px) {
+  .dashboard-grid {
+    grid-template-columns: 276px minmax(0, 1fr);
+    grid-template-areas: "rail main";
+    gap: 20px;
+  }
+
+  .workspace__title {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "rail"
+      "main";
+    gap: 14px;
+  }
+
+  .dashboard-rail {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    gap: 10px;
+  }
+
+  .dashboard-rail .function-sidebar {
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .dashboard-rail .function-sidebar--open .function-sidebar__items {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .dashboard-rail .function-sidebar--open .nav-group__items {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .dashboard-rail .function-sidebar--open .function-nav-item {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+  }
+
+  /* Mobile guest: keep the cute Light/Dark toggle in the top bar and keep login CTA in natural flow (never overlapping cards) */
+  .app-shell--guest {
+    padding-bottom: 28px;
+  }
+
+  .app-shell--guest .topbar__actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .app-shell--guest .topbar__actions > :not(.theme-toggle-button) {
+    display: none;
+  }
+
+  .app-shell--guest .login-panel__actions > [data-action="login"] {
+    position: static;
+    right: auto;
+    bottom: auto;
+    left: auto;
+    z-index: auto;
+    width: 100%;
+    box-shadow:
+      inset 0 -3px 0 color-mix(in srgb, #9a6a00 30%, transparent),
+      0 10px 26px color-mix(in srgb, var(--star) 26%, transparent);
+  }
+
+  .theme-toggle-button > span {
+    display: none;
+  }
+
+  .theme-toggle-button {
+    width: 40px;
+    padding: 0;
+  }
+
+  .mascot-helper {
+    padding: 10px 12px;
+  }
+
+  .mascot-helper__avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+}
+
+@media (max-width: 460px) {
+  .dashboard-rail .function-sidebar--open .nav-group__items {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guest-mascot {
+    animation: none;
+  }
+}

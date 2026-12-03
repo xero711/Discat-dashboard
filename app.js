@@ -5,6 +5,7 @@ const LOCAL_ONE_API_BASE_URL = "http://127.0.0.1:8000";
 const PUBLIC_DASHBOARD_URL = "https://xero-x.me/Discat-dashboard/";
 const API_BASE_URL = configuredOneApiBase();
 const PRODUCT_STORAGE_KEY = "discat_dashboard_product";
+const THEME_STORAGE_KEY = "discat_dashboard_theme";
 const ONE_API_BASE_STORAGE_KEY = "discat_one_api_base";
 const GUARD_API_BASE_STORAGE_KEY = "discat_guard_api_base";
 const GUARD_DEFAULT_API_BASE_URL = "http://127.0.0.1:8788";
@@ -908,6 +909,7 @@ function createAuditLogState(requestId = 0) {
 const state = {
   browserOnline: navigator.onLine,
   activeProduct: readInitialProduct(),
+  theme: readInitialTheme(),
   productTransition: null,
   user: null,
   guilds: [],
@@ -970,7 +972,7 @@ const state = {
   guildRankingsError: null,
   activeRankingPeriod: "daily",
   activeUserPanelTab: "playlist",
-  nextSteps: { open: !window.matchMedia("(max-width: 640px)").matches, showAll: false },
+  nextSteps: { open: false, showAll: false },
   support: createDefaultSupportState(),
   auditLogs: {
     one: createAuditLogState(),
@@ -1728,9 +1730,14 @@ function updateDocumentForProduct(authState = dashboardAuthPresentationState()) 
     : "Discat Botの導入、設定、読み上げを管理するDiscat Oneダッシュボード";
   const ogImage = isGuard ? GUARD_OG_IMAGE_URL : ONE_OG_IMAGE_URL;
   const shareUrl = isGuard ? `${PUBLIC_DASHBOARD_URL}guard/` : `${PUBLIC_DASHBOARD_URL}one/`;
+  const isLight = state.theme === "light";
   document.title = `${product.label} Dashboard`;
   setMetaContent("description", description);
-  setMetaContent("theme-color", isGuard ? "#0d1a35" : "#191640");
+  setMetaContent(
+    "theme-color",
+    isLight ? (isGuard ? "#eef6ff" : "#f8f3ff") : (isGuard ? "#0d1a35" : "#191640"),
+  );
+  setMetaContent("color-scheme", isLight ? "light" : "dark");
   setMetaContent("og:site_name", product.label, "property");
   setMetaContent("og:title", `${product.label} Dashboard`, "property");
   setMetaContent("og:description", description, "property");
@@ -1745,7 +1752,9 @@ function updateDocumentForProduct(authState = dashboardAuthPresentationState()) 
   setMetaContent("twitter:image:src", ogImage);
   setSiteIcon(isGuard ? GUARD_SITE_ICON_URL : ONE_SITE_ICON_URL);
   document.documentElement.dataset.dashboardProduct = product.id;
+  document.documentElement.dataset.dashboardTheme = isLight ? "light" : "dark";
   document.body.classList.toggle("body--guard", isGuard);
+  document.body.classList.toggle("body--light", isLight);
   syncDocumentAuthPresentation(authState);
 }
 
@@ -6008,6 +6017,9 @@ function render(options = {}) {
   if (hasPendingNavigation() && hasUnsavedChanges()) {
     shellClasses.push("app-shell--with-unsaved-bar");
   }
+  const openFoldKeys = new Set(
+    [...root.querySelectorAll("details[data-fold-key][open]")].map((el) => el.dataset.foldKey),
+  );
   root.innerHTML = `
     <div class="${shellClasses.join(" ")}">
       ${renderTopbar()}
@@ -6021,6 +6033,13 @@ function render(options = {}) {
       ${renderMobileTabbar()}
     </div>
   `;
+  if (openFoldKeys.size) {
+    root.querySelectorAll("details[data-fold-key]").forEach((el) => {
+      if (openFoldKeys.has(el.dataset.foldKey)) {
+        el.setAttribute("open", "");
+      }
+    });
+  }
   updateDocumentForProduct(authPresentation);
   enhanceSelectControls();
   if (state.productTransition && !state.productTransition.rendered) {
@@ -6540,6 +6559,9 @@ function renderTopbar() {
       </div>
       ${renderProductSwitcher()}
       <nav class="topbar__actions" aria-label="ヘルプとアカウント">
+        <button class="icon-button icon-button--ghost theme-toggle-button" type="button" data-action="toggle-theme" aria-label="${state.theme === "light" ? "夜空モードへ切り替え" : "ふわふわパステルモードへ切り替え"}" title="${state.theme === "light" ? "夜空モードへ切り替え" : "ふわふわパステルモードへ切り替え"}">
+          ${icon(state.theme === "light" ? "moon" : "sun")}<span>${state.theme === "light" ? "夜空" : "パステル"}</span>
+        </button>
         ${
           authenticated
             ? `
@@ -6976,7 +6998,7 @@ function currentLoginBlocked() {
   return state.activeProduct === "guard" ? guardLoginBlocked() : loginBlocked();
 }
 
-function renderWorkspaceTitle(eyebrow, title, description, steps = [], eyebrowIcon = "") {
+function renderWorkspaceTitle(eyebrow, title, description, steps = [], eyebrowIcon = "", mascotBubbleHtml = "") {
   return `
     <div class="workspace__title">
       <div class="workspace__title-copy">
@@ -6984,6 +7006,7 @@ function renderWorkspaceTitle(eyebrow, title, description, steps = [], eyebrowIc
         <h2>${escapeHtml(title)}</h2>
         ${description ? `<p>${escapeHtml(description)}</p>` : ""}
       </div>
+      ${mascotBubbleHtml || ""}
       ${steps.length ? `
         <ol class="workspace-guide" aria-label="設定の進め方">
           ${steps.map((step, index) => `
@@ -7058,12 +7081,14 @@ function renderDashboard() {
   const serverLabel = view === "host" ? page.eyebrow : canConfigure ? guild?.name ?? "" : "サーバー未選択";
   return `
     <div class="dashboard-grid">
-      ${renderGuildList()}
+      <div class="dashboard-rail">
+        ${renderGuildList()}
+        ${renderFunctionSidebar()}
+      </div>
       <div class="workspace">
         <div class="workspace-layout">
-          ${renderFunctionSidebar()}
           <div class="workspace-main">
-            ${renderWorkspaceTitle(serverLabel, page.label, page.help, oneWorkspaceSteps(page, view), view === "host" ? "settings" : "server")}
+            ${renderWorkspaceTitle(serverLabel, page.label, page.help, oneWorkspaceSteps(page, view), view === "host" ? "settings" : "server", renderWorkspaceMascotBubble("one", page.id))}
             ${renderNextStepsPanel("one")}
             ${renderWorkspaceContent()}
           </div>
@@ -7097,18 +7122,30 @@ function renderNextStepsPanel(product) {
     : actionable.length === 0
       ? "next-steps__count--clear"
       : "";
+  const totalCount = ready ? actionable.length + done.length : 0;
+  const nextPick = !open && ready && actionable[0] ? actionable[0] : null;
+  const countLabel = !ready
+    ? model.statusLabel
+    : actionable.length === 0
+      ? `ぜんぶ設定ずみ！`
+      : totalCount > 0
+        ? `設定ずみ ${done.length}/${totalCount}`
+        : `あと ${actionable.length}件`;
   return `
     <section class="${classes.join(" ")}" aria-labelledby="next-steps-title" data-next-steps>
       <div class="next-steps__header">
         <div class="next-steps__heading">
-          ${icon("info")}
+          ${icon("sparkle")}
           <h2 id="next-steps-title">次にできること</h2>
-          <span class="next-steps__count ${countClass}">${escapeHtml(ready ? `${actionable.length}件` : model.statusLabel)}</span>
-          ${!open && actionable[0] ? `<span class="next-steps__peek">次: ${escapeHtml(actionable[0].label)}</span>` : ""}
+          <span class="next-steps__count ${countClass}">${escapeHtml(countLabel)}</span>
+          ${nextPick ? `<span class="next-steps__peek">おすすめ: <strong>${escapeHtml(nextPick.label)}</strong></span>` : ""}
         </div>
-        <button class="icon-button icon-button--ghost next-steps__toggle" type="button" data-action="toggle-next-steps" aria-expanded="${open}" ${open ? 'aria-controls="next-steps-body"' : ""}>
-          <span>${open ? "閉じる" : "開く"}</span>${icon(open ? "chevronUp" : "chevronDown")}
-        </button>
+        <div class="next-steps__header-actions">
+          ${nextPick && nextPick.id !== model.currentId ? renderNextStepOpenButton(model, nextPick, `${nextPick.label}へ`) : ""}
+          <button class="icon-button icon-button--ghost next-steps__toggle" type="button" data-action="toggle-next-steps" aria-expanded="${open}" ${open ? 'aria-controls="next-steps-body"' : ""}>
+            <span>${open ? "閉じる" : "一覧を見る"}</span>${icon(open ? "chevronUp" : "chevronDown")}
+          </button>
+        </div>
       </div>
       ${open ? `
         <div class="next-steps__body" id="next-steps-body">
@@ -9780,12 +9817,14 @@ function renderGuardDashboard() {
       : selectedGuild?.name ?? (guardConfigurableGuilds().length ? "サーバーを選択" : "設定可能なサーバーなし");
   return `
     <div class="dashboard-grid dashboard-grid--guard">
-      ${renderGuardGuildList()}
+      <div class="dashboard-rail">
+        ${renderGuardGuildList()}
+        ${renderGuardFunctionSidebar()}
+      </div>
       <div class="workspace workspace--guard">
         <div class="workspace-layout workspace-layout--guard">
-          ${renderGuardFunctionSidebar()}
           <div class="workspace-main">
-            ${renderWorkspaceTitle(pageTitle, feature.label, feature.help, guardWorkspaceSteps(feature), feature.id === "admin" ? "settings" : feature.id === "abuse-registry" ? "shield" : "server")}
+            ${renderWorkspaceTitle(pageTitle, feature.label, feature.help, guardWorkspaceSteps(feature), feature.id === "admin" ? "settings" : feature.id === "abuse-registry" ? "shield" : "server", renderWorkspaceMascotBubble("guard", feature.id))}
             ${renderNextStepsPanel("guard")}
             ${renderGuardFeatureContent(feature)}
           </div>
@@ -9851,7 +9890,7 @@ function renderGuardFunctionSidebar() {
       ${renderFunctionPickerButton(feature, open, "guard-function-sidebar-items", `data-guard-feature="${escapeAttribute(feature.id)}"`)}
       <div class="function-sidebar__label"><span class="rail-step" aria-hidden="true">2</span>設定する機能</div>
       <div class="function-sidebar__items" id="guard-function-sidebar-items" role="tablist" aria-label="Guard機能">
-        ${visibleGuardFeatures().map(renderGuardFunctionNavItem).join("")}
+        ${renderGroupedNavItems("guard", visibleGuardFeatures(), renderGuardFunctionNavItem)}
       </div>
     </aside>
   `;
@@ -10110,53 +10149,58 @@ function renderGuardSecurity() {
                 </select>
                 <small>標準は危険権限ロールのみ剥奪（最も安全で誤爆しても復旧しやすい処置）です。</small>
               </label>
-              <label class="field">
-                <span>監視ウィンドウ（秒）</span>
-                <input type="number" min="5" max="120" step="1" value="${escapeAttribute(form.anti_nuke.window_seconds)}" data-guard-security-field="anti_nuke.window_seconds" ${form.anti_nuke.enabled ? "" : "disabled"} />
-                <small>この秒数内に上限回数へ達すると発動（5〜120秒）。</small>
-              </label>
-              <label class="field">
-                <span>チャンネル削除上限</span>
-                <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.channel_delete_limit)}" data-guard-security-field="anti_nuke.channel_delete_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
-              </label>
-              <label class="field">
-                <span>ロール削除上限</span>
-                <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.role_delete_limit)}" data-guard-security-field="anti_nuke.role_delete_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
-              </label>
-              <label class="field">
-                <span>連続BAN上限</span>
-                <input type="number" min="2" max="30" step="1" value="${escapeAttribute(form.anti_nuke.ban_limit)}" data-guard-security-field="anti_nuke.ban_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
-              </label>
-              <label class="field">
-                <span>連続Kick上限</span>
-                <input type="number" min="2" max="30" step="1" value="${escapeAttribute(form.anti_nuke.kick_limit)}" data-guard-security-field="anti_nuke.kick_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
-              </label>
-              <label class="field">
-                <span>Webhook大量作成上限</span>
-                <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.webhook_create_limit)}" data-guard-security-field="anti_nuke.webhook_create_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
-              </label>
-              <label class="field">
-                <span>サーバー設定連続変更上限</span>
-                <input type="number" min="2" max="15" step="1" value="${escapeAttribute(form.anti_nuke.guild_update_limit)}" data-guard-security-field="anti_nuke.guild_update_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="anti_nuke.permission_escalation_guard" ${form.anti_nuke.permission_escalation_guard ? "checked" : ""} ${form.anti_nuke.enabled ? "" : "disabled"} />
-                <span><strong>権限昇格ガード</strong><small><code>@everyone</code> や既存ロールへの危険権限付与を検知・自動ロールバックします。</small></span>
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="anti_nuke.webhook_abuse_guard" ${form.anti_nuke.webhook_abuse_guard ? "checked" : ""} ${form.anti_nuke.enabled ? "" : "disabled"} />
-                <span><strong>Webhook悪用ガード</strong><small>不正Webhookからの <code>@everyone</code> 連投を検知し自動削除します。</small></span>
-              </label>
-              <label class="field guard-moderation-channel-field">
-                <span>信頼する管理者ユーザーID（カンマ・改行区切り）</span>
-                <textarea class="guard-security-textarea" rows="2" placeholder="例: 123456789012345678" data-guard-security-field="anti_nuke.trusted_user_ids" ${form.anti_nuke.enabled ? "" : "disabled"}>${escapeHtml(form.anti_nuke.trusted_user_ids.join("\n"))}</textarea>
-                <small>大量整理を行う副管理者IDを登録するとAnti-Nukeから除外できます。</small>
-              </label>
-              <label class="field guard-moderation-channel-field">
-                <span>信頼する管理BOT ID（カンマ・改行区切り）</span>
-                <textarea class="guard-security-textarea" rows="2" placeholder="例: 234567890123456789" data-guard-security-field="anti_nuke.trusted_bot_ids" ${form.anti_nuke.enabled ? "" : "disabled"}>${escapeHtml(form.anti_nuke.trusted_bot_ids.join("\n"))}</textarea>
-                <small>チケットBOTなどチャンネルを頻繁に作成・削除する信頼済みBOTのIDを登録できます。</small>
-              </label>
+              <details class="cute-advanced-fold" data-fold-key="guard-security-anti-nuke">
+                <summary>${icon("sliders")}<span>こまかい上限値・除外IDを調整する（通常はそのままでOK）</span>${icon("chevronDown")}</summary>
+                <div class="settings-grid cute-advanced-fold__body">
+                  <label class="field">
+                    <span>監視ウィンドウ（秒）</span>
+                    <input type="number" min="5" max="120" step="1" value="${escapeAttribute(form.anti_nuke.window_seconds)}" data-guard-security-field="anti_nuke.window_seconds" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                    <small>この秒数内に上限回数へ達すると発動（5〜120秒）。</small>
+                  </label>
+                  <label class="field">
+                    <span>チャンネル削除上限</span>
+                    <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.channel_delete_limit)}" data-guard-security-field="anti_nuke.channel_delete_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="field">
+                    <span>ロール削除上限</span>
+                    <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.role_delete_limit)}" data-guard-security-field="anti_nuke.role_delete_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="field">
+                    <span>連続BAN上限</span>
+                    <input type="number" min="2" max="30" step="1" value="${escapeAttribute(form.anti_nuke.ban_limit)}" data-guard-security-field="anti_nuke.ban_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="field">
+                    <span>連続Kick上限</span>
+                    <input type="number" min="2" max="30" step="1" value="${escapeAttribute(form.anti_nuke.kick_limit)}" data-guard-security-field="anti_nuke.kick_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="field">
+                    <span>Webhook大量作成上限</span>
+                    <input type="number" min="2" max="20" step="1" value="${escapeAttribute(form.anti_nuke.webhook_create_limit)}" data-guard-security-field="anti_nuke.webhook_create_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="field">
+                    <span>サーバー設定連続変更上限</span>
+                    <input type="number" min="2" max="15" step="1" value="${escapeAttribute(form.anti_nuke.guild_update_limit)}" data-guard-security-field="anti_nuke.guild_update_limit" ${form.anti_nuke.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="anti_nuke.permission_escalation_guard" ${form.anti_nuke.permission_escalation_guard ? "checked" : ""} ${form.anti_nuke.enabled ? "" : "disabled"} />
+                    <span><strong>権限昇格ガード</strong><small><code>@everyone</code> や既存ロールへの危険権限付与を検知・自動ロールバックします。</small></span>
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="anti_nuke.webhook_abuse_guard" ${form.anti_nuke.webhook_abuse_guard ? "checked" : ""} ${form.anti_nuke.enabled ? "" : "disabled"} />
+                    <span><strong>Webhook悪用ガード</strong><small>不正Webhookからの <code>@everyone</code> 連投を検知し自動削除します。</small></span>
+                  </label>
+                  <label class="field guard-moderation-channel-field">
+                    <span>信頼する管理者ユーザーID（カンマ・改行区切り）</span>
+                    <textarea class="guard-security-textarea" rows="2" placeholder="例: 123456789012345678" data-guard-security-field="anti_nuke.trusted_user_ids" ${form.anti_nuke.enabled ? "" : "disabled"}>${escapeHtml(form.anti_nuke.trusted_user_ids.join("\n"))}</textarea>
+                    <small>大量整理を行う副管理者IDを登録するとAnti-Nukeから除外できます。</small>
+                  </label>
+                  <label class="field guard-moderation-channel-field">
+                    <span>信頼する管理BOT ID（カンマ・改行区切り）</span>
+                    <textarea class="guard-security-textarea" rows="2" placeholder="例: 234567890123456789" data-guard-security-field="anti_nuke.trusted_bot_ids" ${form.anti_nuke.enabled ? "" : "disabled"}>${escapeHtml(form.anti_nuke.trusted_bot_ids.join("\n"))}</textarea>
+                    <small>チケットBOTなどチャンネルを頻繁に作成・削除する信頼済みBOTのIDを登録できます。</small>
+                  </label>
+                </div>
+              </details>
             </div>
           </article>
 
@@ -10171,28 +10215,33 @@ function renderGuardSecurity() {
                 <input type="checkbox" data-guard-security-field="phishing.enabled" ${form.phishing.enabled ? "checked" : ""} />
                 <span><strong>詐欺URL・危険ファイル防御を有効にする</strong><small>悪質なリンクやウイルス疑いファイルを即時削除します。</small></span>
               </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="phishing.block_suspicious_domains" ${form.phishing.block_suspicious_domains ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
-                <span><strong>偽ドメイン・短縮詐欺リンクを検知</strong><small>偽装文字（IDN）やタイポスクワッティングを判定します。</small></span>
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="phishing.block_malware_attachments" ${form.phishing.block_malware_attachments ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
-                <span><strong>危険ファイル添付をブロック</strong><small><code>.exe</code> / <code>.scr</code> / <code>.bat</code> / 二重拡張子などを削除します。</small></span>
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="phishing.compromised_account_quarantine" ${form.phishing.compromised_account_quarantine ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
-                <span><strong>乗っ取りアカウントの自動隔離</strong><small>複数チャンネルへ同一スパムをばらまく乗っ取り被害者を短時間タイムアウトし、DMで復旧手順を案内します（BANしません）。</small></span>
-              </label>
-              <label class="field">
-                <span>乗っ取り隔離タイムアウト（分）</span>
-                <input type="number" min="5" max="1440" step="5" value="${escapeAttribute(form.phishing.quarantine_timeout_minutes)}" data-guard-security-field="phishing.quarantine_timeout_minutes" ${form.phishing.enabled && form.phishing.compromised_account_quarantine ? "" : "disabled"} />
-                <small>推奨60分（5〜1440分）。</small>
-              </label>
-              <label class="field guard-moderation-channel-field">
-                <span>許可ドメイン（ホワイトリスト／改行・カンマ区切り）</span>
-                <textarea class="guard-security-textarea" rows="3" placeholder="例: example.com&#10;my-community.jp" data-guard-security-field="phishing.whitelisted_domains" ${form.phishing.enabled ? "" : "disabled"}>${escapeHtml(form.phishing.whitelisted_domains.join("\n"))}</textarea>
-                <small>誤検知を防ぎたい自コミュニティのドメインなどを登録できます。</small>
-              </label>
+              <details class="cute-advanced-fold" data-fold-key="guard-security-phishing">
+                <summary>${icon("sliders")}<span>検知項目・許可ドメインを調整する${form.phishing.whitelisted_domains.length ? `（許可 ${form.phishing.whitelisted_domains.length}件）` : ""}</span>${icon("chevronDown")}</summary>
+                <div class="settings-grid cute-advanced-fold__body">
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="phishing.block_suspicious_domains" ${form.phishing.block_suspicious_domains ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
+                    <span><strong>偽ドメイン・短縮詐欺リンクを検知</strong><small>偽装文字（IDN）やタイポスクワッティングを判定します。</small></span>
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="phishing.block_malware_attachments" ${form.phishing.block_malware_attachments ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
+                    <span><strong>危険ファイル添付をブロック</strong><small><code>.exe</code> / <code>.scr</code> / <code>.bat</code> / 二重拡張子などを削除します。</small></span>
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="phishing.compromised_account_quarantine" ${form.phishing.compromised_account_quarantine ? "checked" : ""} ${form.phishing.enabled ? "" : "disabled"} />
+                    <span><strong>乗っ取りアカウントの自動隔離</strong><small>複数チャンネルへ同一スパムをばらまく乗っ取り被害者を短時間タイムアウトし、DMで復旧手順を案内します（BANしません）。</small></span>
+                  </label>
+                  <label class="field">
+                    <span>乗っ取り隔離タイムアウト（分）</span>
+                    <input type="number" min="5" max="1440" step="5" value="${escapeAttribute(form.phishing.quarantine_timeout_minutes)}" data-guard-security-field="phishing.quarantine_timeout_minutes" ${form.phishing.enabled && form.phishing.compromised_account_quarantine ? "" : "disabled"} />
+                    <small>推奨60分（5〜1440分）。</small>
+                  </label>
+                  <label class="field guard-moderation-channel-field">
+                    <span>許可ドメイン（ホワイトリスト／改行・カンマ区切り）</span>
+                    <textarea class="guard-security-textarea" rows="3" placeholder="例: example.com&#10;my-community.jp" data-guard-security-field="phishing.whitelisted_domains" ${form.phishing.enabled ? "" : "disabled"}>${escapeHtml(form.phishing.whitelisted_domains.join("\n"))}</textarea>
+                    <small>誤検知を防ぎたい自コミュニティのドメインなどを登録できます。</small>
+                  </label>
+                </div>
+              </details>
             </div>
           </article>
 
@@ -10207,33 +10256,38 @@ function renderGuardSecurity() {
                 <input type="checkbox" data-guard-security-field="raid_mode.enabled" ${form.raid_mode.enabled ? "checked" : ""} />
                 <span><strong>自動レイド防御を有効にする</strong><small>大量参加を検知したら自動で防衛モードへ移行します。</small></span>
               </label>
-              <label class="field">
-                <span>発動参加人数（人）</span>
-                <input type="number" min="4" max="100" step="1" value="${escapeAttribute(form.raid_mode.join_threshold)}" data-guard-security-field="raid_mode.join_threshold" ${form.raid_mode.enabled ? "" : "disabled"} />
-                <small>指定秒数内にこの人数以上が参加すると発動（4〜100人）。</small>
-              </label>
-              <label class="field">
-                <span>参加計測ウィンドウ（秒）</span>
-                <input type="number" min="5" max="120" step="1" value="${escapeAttribute(form.raid_mode.window_seconds)}" data-guard-security-field="raid_mode.window_seconds" ${form.raid_mode.enabled ? "" : "disabled"} />
-                <small>標準15秒（5〜120秒）。</small>
-              </label>
-              <label class="field">
-                <span>防衛モード持続時間（分）</span>
-                <input type="number" min="3" max="120" step="1" value="${escapeAttribute(form.raid_mode.duration_minutes)}" data-guard-security-field="raid_mode.duration_minutes" ${form.raid_mode.enabled ? "" : "disabled"} />
-                <small>この時間経過後に自動で通常状態へ戻ります（3〜120分）。</small>
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="raid_mode.use_incident_actions" ${form.raid_mode.use_incident_actions ? "checked" : ""} ${form.raid_mode.enabled ? "" : "disabled"} />
-                <span><strong>Discord公式セキュリティアクション連動</strong><small>招待とDMの一時停止をDiscordネイティブ機能で実行します。</small></span>
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="raid_mode.auto_timeout_new_joins" ${form.raid_mode.auto_timeout_new_joins ? "checked" : ""} ${form.raid_mode.enabled ? "" : "disabled"} />
-                <span><strong>レイド中の新規参加者を短時間タイムアウト</strong><small>厳格運用向け。通常はOFFがおすすめです。</small></span>
-              </label>
               <label class="toggle-row guard-verification-toggle">
                 <input type="checkbox" data-guard-security-field="raid_mode.impersonation_guard" ${form.raid_mode.impersonation_guard ? "checked" : ""} />
                 <span><strong>管理者なりすまし検知</strong><small>サーバー所有者や管理者に酷似した名前での参加・名前変更を警告通知します。</small></span>
               </label>
+              <details class="cute-advanced-fold" data-fold-key="guard-security-raid">
+                <summary>${icon("sliders")}<span>発動人数・持続時間を調整する（現在: ${escapeHtml(form.raid_mode.join_threshold)}人 / ${escapeHtml(form.raid_mode.window_seconds)}秒）</span>${icon("chevronDown")}</summary>
+                <div class="settings-grid cute-advanced-fold__body">
+                  <label class="field">
+                    <span>発動参加人数（人）</span>
+                    <input type="number" min="4" max="100" step="1" value="${escapeAttribute(form.raid_mode.join_threshold)}" data-guard-security-field="raid_mode.join_threshold" ${form.raid_mode.enabled ? "" : "disabled"} />
+                    <small>指定秒数内にこの人数以上が参加すると発動（4〜100人）。</small>
+                  </label>
+                  <label class="field">
+                    <span>参加計測ウィンドウ（秒）</span>
+                    <input type="number" min="5" max="120" step="1" value="${escapeAttribute(form.raid_mode.window_seconds)}" data-guard-security-field="raid_mode.window_seconds" ${form.raid_mode.enabled ? "" : "disabled"} />
+                    <small>標準15秒（5〜120秒）。</small>
+                  </label>
+                  <label class="field">
+                    <span>防衛モード持続時間（分）</span>
+                    <input type="number" min="3" max="120" step="1" value="${escapeAttribute(form.raid_mode.duration_minutes)}" data-guard-security-field="raid_mode.duration_minutes" ${form.raid_mode.enabled ? "" : "disabled"} />
+                    <small>この時間経過後に自動で通常状態へ戻ります（3〜120分）。</small>
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="raid_mode.use_incident_actions" ${form.raid_mode.use_incident_actions ? "checked" : ""} ${form.raid_mode.enabled ? "" : "disabled"} />
+                    <span><strong>Discord公式セキュリティアクション連動</strong><small>招待とDMの一時停止をDiscordネイティブ機能で実行します。</small></span>
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="raid_mode.auto_timeout_new_joins" ${form.raid_mode.auto_timeout_new_joins ? "checked" : ""} ${form.raid_mode.enabled ? "" : "disabled"} />
+                    <span><strong>レイド中の新規参加者を短時間タイムアウト</strong><small>厳格運用向け。通常はOFFがおすすめです。</small></span>
+                  </label>
+                </div>
+              </details>
             </div>
           </article>
 
@@ -10244,63 +10298,66 @@ function renderGuardSecurity() {
             </div>
             <p class="guard-moderation-card__description">普段から活動している常連メンバーの誤検知を防ぎつつ、繰り返される荒らしだけを段階的に抑止します。</p>
             <div class="settings-grid guard-moderation-card__fields">
-              <div class="guard-security-subsection"><strong>常連メンバー自動緩和（Trust Level）</strong></div>
               <label class="toggle-row guard-verification-toggle">
                 <input type="checkbox" data-guard-security-field="trust.enabled" ${form.trust.enabled ? "checked" : ""} />
                 <span><strong>常連メンバーの誤爆防止を有効にする</strong><small>条件を満たすメンバーはモデレーション連投しきい値を自動緩和します。</small></span>
               </label>
-              <label class="field">
-                <span>常連とみなす最低在籍日数（日）</span>
-                <input type="number" min="1" max="365" step="1" value="${escapeAttribute(form.trust.min_member_days)}" data-guard-security-field="trust.min_member_days" ${form.trust.enabled ? "" : "disabled"} />
-                <small>推奨7日（1〜365日）。</small>
-              </label>
-              <label class="field">
-                <span>しきい値の緩和倍率</span>
-                <input type="number" min="1.0" max="3.0" step="0.1" value="${escapeAttribute(form.trust.relax_multiplier)}" data-guard-security-field="trust.relax_multiplier" ${form.trust.enabled ? "" : "disabled"} />
-                <small>例: 1.5倍にすると常連の連投許容数が1.5倍になります（1.0〜3.0）。</small>
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="trust.exempt_boosters" ${form.trust.exempt_boosters ? "checked" : ""} ${form.trust.enabled ? "" : "disabled"} />
-                <span><strong>サーバーブースターを常連扱い</strong><small>ブースト中のメンバーを自動的に緩和対象にします。</small></span>
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="trust.exempt_verified" ${form.trust.exempt_verified ? "checked" : ""} ${form.trust.enabled ? "" : "disabled"} />
-                <span><strong>Guard認証済みロール保持者を常連扱い</strong><small>認証ロールを持つメンバーを緩和対象にします。</small></span>
-              </label>
-              ${renderGuardSecurityTrustedRolesField(form.trust.trusted_role_ids, selectedGuild, !form.trust.enabled || saving)}
-
-              <div class="guard-security-subsection"><strong>段階的ストライク処罰（いきなりBANしない設計）</strong></div>
               <label class="toggle-row guard-verification-toggle">
                 <input type="checkbox" data-guard-security-field="escalation.enabled" ${form.escalation.enabled ? "checked" : ""} />
                 <span><strong>段階的タイムアウトを有効にする</strong><small>1回目: 削除のみ → 2〜4回目で段階的にタイムアウトします。</small></span>
               </label>
-              <label class="field">
-                <span>違反カウントのリセット時間（時間）</span>
-                <input type="number" min="1" max="168" step="1" value="${escapeAttribute(form.escalation.decay_hours)}" data-guard-security-field="escalation.decay_hours" ${form.escalation.enabled ? "" : "disabled"} />
-                <small>推奨24時間（1〜168時間）。</small>
-              </label>
-              <label class="field">
-                <span>2回目タイムアウト（分）</span>
-                <input type="number" min="1" max="1440" step="1" value="${escapeAttribute(form.escalation.strike2_timeout_minutes)}" data-guard-security-field="escalation.strike2_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
-              </label>
-              <label class="field">
-                <span>3回目タイムアウト（分）</span>
-                <input type="number" min="5" max="10080" step="5" value="${escapeAttribute(form.escalation.strike3_timeout_minutes)}" data-guard-security-field="escalation.strike3_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
-              </label>
-              <label class="field">
-                <span>4回目以降タイムアウト（分）</span>
-                <input type="number" min="15" max="40320" step="15" value="${escapeAttribute(form.escalation.strike4_timeout_minutes)}" data-guard-security-field="escalation.strike4_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
-              </label>
-              <label class="toggle-row guard-verification-toggle">
-                <input type="checkbox" data-guard-security-field="escalation.notify_user_dm" ${form.escalation.notify_user_dm ? "checked" : ""} ${form.escalation.enabled ? "" : "disabled"} />
-                <span><strong>処置時にユーザーへDM通知</strong><small>理由と解除予定を丁寧に通知します。</small></span>
-              </label>
-
-              <div class="guard-security-subsection"><strong>サーバー構成の自動バックアップ</strong></div>
               <label class="toggle-row guard-verification-toggle">
                 <input type="checkbox" data-guard-security-field="backup.auto_snapshot_enabled" ${form.backup.auto_snapshot_enabled ? "checked" : ""} />
                 <span><strong>構成スナップショットを自動保存する</strong><small>チャンネル・ロール構成を定期記録し、万一の際に Discord 側の <code>/backup restore</code> で欠損を復旧できます。</small></span>
               </label>
+              <details class="cute-advanced-fold" data-fold-key="guard-security-trust">
+                <summary>${icon("sliders")}<span>常連条件・段階タイムアウト分数を調整する</span>${icon("chevronDown")}</summary>
+                <div class="settings-grid cute-advanced-fold__body">
+                  <div class="guard-security-subsection"><strong>常連メンバー自動緩和（Trust Level）</strong></div>
+                  <label class="field">
+                    <span>常連とみなす最低在籍日数（日）</span>
+                    <input type="number" min="1" max="365" step="1" value="${escapeAttribute(form.trust.min_member_days)}" data-guard-security-field="trust.min_member_days" ${form.trust.enabled ? "" : "disabled"} />
+                    <small>推奨7日（1〜365日）。</small>
+                  </label>
+                  <label class="field">
+                    <span>しきい値の緩和倍率</span>
+                    <input type="number" min="1.0" max="3.0" step="0.1" value="${escapeAttribute(form.trust.relax_multiplier)}" data-guard-security-field="trust.relax_multiplier" ${form.trust.enabled ? "" : "disabled"} />
+                    <small>例: 1.5倍にすると常連の連投許容数が1.5倍になります（1.0〜3.0）。</small>
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="trust.exempt_boosters" ${form.trust.exempt_boosters ? "checked" : ""} ${form.trust.enabled ? "" : "disabled"} />
+                    <span><strong>サーバーブースターを常連扱い</strong><small>ブースト中のメンバーを自動的に緩和対象にします。</small></span>
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="trust.exempt_verified" ${form.trust.exempt_verified ? "checked" : ""} ${form.trust.enabled ? "" : "disabled"} />
+                    <span><strong>Guard認証済みロール保持者を常連扱い</strong><small>認証ロールを持つメンバーを緩和対象にします。</small></span>
+                  </label>
+                  ${renderGuardSecurityTrustedRolesField(form.trust.trusted_role_ids, selectedGuild, !form.trust.enabled || saving)}
+
+                  <div class="guard-security-subsection"><strong>段階的ストライク処罰（いきなりBANしない設計）</strong></div>
+                  <label class="field">
+                    <span>違反カウントのリセット時間（時間）</span>
+                    <input type="number" min="1" max="168" step="1" value="${escapeAttribute(form.escalation.decay_hours)}" data-guard-security-field="escalation.decay_hours" ${form.escalation.enabled ? "" : "disabled"} />
+                    <small>推奨24時間（1〜168時間）。</small>
+                  </label>
+                  <label class="field">
+                    <span>2回目タイムアウト（分）</span>
+                    <input type="number" min="1" max="1440" step="1" value="${escapeAttribute(form.escalation.strike2_timeout_minutes)}" data-guard-security-field="escalation.strike2_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="field">
+                    <span>3回目タイムアウト（分）</span>
+                    <input type="number" min="5" max="10080" step="5" value="${escapeAttribute(form.escalation.strike3_timeout_minutes)}" data-guard-security-field="escalation.strike3_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="field">
+                    <span>4回目以降タイムアウト（分）</span>
+                    <input type="number" min="15" max="40320" step="15" value="${escapeAttribute(form.escalation.strike4_timeout_minutes)}" data-guard-security-field="escalation.strike4_timeout_minutes" ${form.escalation.enabled ? "" : "disabled"} />
+                  </label>
+                  <label class="toggle-row guard-verification-toggle">
+                    <input type="checkbox" data-guard-security-field="escalation.notify_user_dm" ${form.escalation.notify_user_dm ? "checked" : ""} ${form.escalation.enabled ? "" : "disabled"} />
+                    <span><strong>処置時にユーザーへDM通知</strong><small>理由と解除予定を丁寧に通知します。</small></span>
+                  </label>
+                </div>
+              </details>
             </div>
           </article>
         </div>
@@ -10312,6 +10369,7 @@ function renderGuardSecurity() {
 
 function renderGuardFunctionNavItem(feature) {
   const active = activeGuardFeature().id === feature.id;
+  const badge = guardNavFeatureStatus(feature.id);
   return `
     <div class="function-nav-entry">
       <button class="function-nav-item ${active ? "function-nav-item--active" : ""}" type="button" role="tab" aria-selected="${active}" data-guard-feature="${escapeAttribute(feature.id)}">
@@ -10320,6 +10378,7 @@ function renderGuardFunctionNavItem(feature) {
           <strong>${escapeHtml(feature.label)}</strong>
           <span>${escapeHtml(feature.description)}</span>
         </span>
+        ${renderNavStatusBadge(badge)}
       </button>
     </div>
   `;
@@ -10733,11 +10792,17 @@ function renderGuardModeration() {
           <article class="feature-card guard-moderation-card guard-moderation-trust-card">
             <div class="feature-card__header">
               <div class="panel-heading">${icon("lock")}<h2>サーバー共通の信頼リスト</h2></div>
+              <span class="feature-status ${GUARD_MODERATION_TRUST_FIELDS.reduce((sum, field) => sum + (form[field.id]?.length ?? 0), 0) > 0 ? "feature-status--on" : ""}">
+                ${GUARD_MODERATION_TRUST_FIELDS.reduce((sum, field) => sum + (form[field.id]?.length ?? 0), 0)}件登録
+              </span>
             </div>
             <p class="guard-moderation-card__description">ここに追加したIDは、すべての荒らし検知から除外されます。普段使う連携BotやWebhookだけを登録してください。</p>
-            <div class="settings-grid guard-moderation-card__fields">
-              ${GUARD_MODERATION_TRUST_FIELDS.map((field) => renderGuardModerationIdListField("guild", field, form[field.id])).join("")}
-            </div>
+            <details class="cute-advanced-fold" data-fold-key="guard-moderation-trust">
+              <summary>${icon("sliders")}<span>除外するユーザー・ロール・Bot IDを管理する</span>${icon("chevronDown")}</summary>
+              <div class="settings-grid guard-moderation-card__fields cute-advanced-fold__body">
+                ${GUARD_MODERATION_TRUST_FIELDS.map((field) => renderGuardModerationIdListField("guild", field, form[field.id])).join("")}
+              </div>
+            </details>
           </article>
         </div>
         <div class="guard-moderation-grid">
@@ -10780,28 +10845,30 @@ function renderGuardModerationFeatureCard(feature, settings, guild) {
           <input type="checkbox" data-guard-moderation-feature="${escapeAttribute(feature.id)}" data-guard-moderation-field="enabled" ${normalized.enabled ? "checked" : ""} />
           <span><strong>この検知を有効にする</strong><small>オフの間は検知も処罰も行いません。</small></span>
         </label>
-        <label class="field">
-          <span>処罰内容</span>
-          <select data-guard-moderation-feature="${escapeAttribute(feature.id)}" data-guard-moderation-field="action">
-            ${guardModerationActionsForFeature(feature.id).map((action) => `<option value="${escapeAttribute(action.id)}" ${action.id === normalized.action ? "selected" : ""}>${escapeHtml(action.label)}</option>`).join("")}
-          </select>
-        </label>
-        ${isPaceFeature
-          ? renderGuardModerationRuleSelector(feature.id, normalized.level)
-          : !isNgWordFeature ? `<label class="field">
-          <span>検知感度</span>
-          <select data-guard-moderation-feature="${escapeAttribute(feature.id)}" data-guard-moderation-field="level">
-            ${state.guard.moderationCatalog.levels.map((level) => `<option value="${escapeAttribute(level.id)}" ${level.id === normalized.level ? "selected" : ""}>${escapeHtml(level.label)}${level.description ? ` — ${escapeHtml(level.description)}` : ""}</option>`).join("")}
-          </select>
-          <small>誤検知が気になる場合は「ゆるめ」から始めてください。</small>
-        </label>` : `<div class="field"><span>検知方式</span><small>登録した語句との一致で判定するため、感度の選択はありません。</small></div>`}
-        ${renderGuardModerationTargetChannelsFieldAdditive(feature.id, normalized.ignored_channel_ids, guild)}
-        <details class="guard-moderation-advanced">
-          <summary>この検知だけの信頼リスト</summary>
-          <p>サーバー共通リストに加え、この検知だけ除外したいIDを追加します。</p>
-          ${GUARD_MODERATION_TRUST_FIELDS.map((field) => renderGuardModerationIdListField(feature.id, field, normalized[field.id])).join("")}
-        </details>
-        ${isNgWordFeature ? renderGuardModerationNgWordsField(feature.id, normalized.ng_words) : ""}
+        <div class="guard-card-details settings-grid">
+          <label class="field">
+            <span>処罰内容</span>
+            <select data-guard-moderation-feature="${escapeAttribute(feature.id)}" data-guard-moderation-field="action">
+              ${guardModerationActionsForFeature(feature.id).map((action) => `<option value="${escapeAttribute(action.id)}" ${action.id === normalized.action ? "selected" : ""}>${escapeHtml(action.label)}</option>`).join("")}
+            </select>
+          </label>
+          ${isPaceFeature
+            ? renderGuardModerationRuleSelector(feature.id, normalized.level)
+            : !isNgWordFeature ? `<label class="field">
+            <span>検知感度</span>
+            <select data-guard-moderation-feature="${escapeAttribute(feature.id)}" data-guard-moderation-field="level">
+              ${state.guard.moderationCatalog.levels.map((level) => `<option value="${escapeAttribute(level.id)}" ${level.id === normalized.level ? "selected" : ""}>${escapeHtml(level.label)}${level.description ? ` — ${escapeHtml(level.description)}` : ""}</option>`).join("")}
+            </select>
+            <small>誤検知が気になる場合は「ゆるめ」から始めてください。</small>
+          </label>` : `<div class="field"><span>検知方式</span><small>登録した語句との一致で判定するため、感度の選択はありません。</small></div>`}
+          ${renderGuardModerationTargetChannelsFieldAdditive(feature.id, normalized.ignored_channel_ids, guild)}
+          <details class="guard-moderation-advanced">
+            <summary>この検知だけの信頼リスト</summary>
+            <p>サーバー共通リストに加え、この検知だけ除外したいIDを追加します。</p>
+            ${GUARD_MODERATION_TRUST_FIELDS.map((field) => renderGuardModerationIdListField(feature.id, field, normalized[field.id])).join("")}
+          </details>
+          ${isNgWordFeature ? renderGuardModerationNgWordsField(feature.id, normalized.ng_words) : ""}
+        </div>
       </div>
     </article>
   `;
@@ -11012,7 +11079,7 @@ function renderGuardLogging() {
 function renderGuardLoggingEventCard(event, settings, guild) {
   const normalized = normalizeGuardLoggingEventSettings(event.id, settings);
   const configured = Boolean(normalized.enabled && normalized.channel_id);
-  const statusText = configured ? "有効" : normalized.enabled ? "未設定" : "無効";
+  const statusText = configured ? "有効" : normalized.enabled ? "送信先未設定" : normalized.channel_id ? "OFF（送信先あり）" : "無効";
   return `
     <article class="feature-card guard-moderation-card guard-logging-card">
       <div class="feature-card__header">
@@ -11025,7 +11092,9 @@ function renderGuardLoggingEventCard(event, settings, guild) {
           <input type="checkbox" data-guard-logging-event="${escapeAttribute(event.id)}" data-guard-logging-field="enabled" ${normalized.enabled ? "checked" : ""} />
           <span>このログを有効にする</span>
         </label>
-        ${renderGuardLoggingChannelField(event.id, normalized.channel_id, guild)}
+        <div class="guard-card-details">
+          ${renderGuardLoggingChannelField(event.id, normalized.channel_id, guild)}
+        </div>
       </div>
     </article>
   `;
@@ -13377,7 +13446,7 @@ function renderFunctionSidebar() {
       ${renderFunctionPickerButton(page, open, "function-sidebar-items", `data-tab="${escapeAttribute(page.id)}"`)}
       <div class="function-sidebar__label"><span class="rail-step" aria-hidden="true">2</span>設定する機能</div>
       <div class="function-sidebar__items" id="function-sidebar-items" role="tablist" aria-label="設定ページ">
-        ${visibleSettingsPages().map(renderFunctionNavItem).join("")}
+        ${renderGroupedNavItems("one", visibleSettingsPages(), renderFunctionNavItem)}
       </div>
     </aside>
   `;
@@ -13402,6 +13471,7 @@ function renderFunctionPickerButton(item, open, controlsId, stickerAttribute) {
 
 function renderFunctionNavItem(page) {
   const active = activeSettingsPage().id === page.id;
+  const badge = oneNavFeatureStatus(page.id);
   return `
     <div class="function-nav-entry">
       <button class="function-nav-item ${active ? "function-nav-item--active" : ""}" type="button" role="tab" aria-selected="${active}" data-tab="${page.id}">
@@ -13410,6 +13480,7 @@ function renderFunctionNavItem(page) {
           <strong>${escapeHtml(page.label)}</strong>
           <span>${escapeHtml(page.description)}</span>
         </span>
+        ${renderNavStatusBadge(badge)}
       </button>
     </div>
   `;
@@ -15021,23 +15092,29 @@ function renderTtsSettingsForm() {
           </select>
         </label>
 
-        ${renderRangeField("全体速度", "tts_speed", 0.5, 2, 0.1, `${settings.tts_speed.toFixed(1)}倍`)}
-        ${renderRangeField("全体音量", "tts_volume", 0, 2, 0.1, settings.tts_volume.toFixed(1))}
-        ${renderRangeField("全体ピッチ", "tts_pitch", -1, 1, 0.1, settings.tts_pitch.toFixed(1))}
-        ${renderRangeField("全体抑揚", "tts_intonation", 0, 2, 0.1, settings.tts_intonation.toFixed(1))}
-
-        <label class="field">
-          <div class="field__header">
-            <span>読み上げ文字数</span>
-            <strong data-value-label="tts_max_text_length">${settings.tts_max_text_length}文字</strong>
-          </div>
-          <input type="number" min="${TTS_TEXT_LENGTH_MIN}" max="${TTS_TEXT_LENGTH_MAX}" step="1" value="${settings.tts_max_text_length}" data-settings-field="tts_max_text_length" />
-        </label>
-
         ${renderSwitch("送信者名読み上げ", "tts_read_sender", settings.tts_read_sender)}
-        ${renderSwitch("接続パネル下固定", "tts_keep_panel_bottom", settings.tts_keep_panel_bottom)}
         ${renderSwitch("入退室読み上げ", "voice_join_announce_enabled", settings.voice_join_announce_enabled)}
-        ${renderSwitch("移動読み上げ", "voice_move_announce_enabled", settings.voice_move_announce_enabled)}
+
+        <details class="cute-advanced-fold" data-fold-key="one-tts-advanced">
+          <summary>${icon("sliders")}<span>声のスピード・音量・こまかい設定を調整する（速度 ${settings.tts_speed.toFixed(1)}倍・音量 ${settings.tts_volume.toFixed(1)}・${settings.tts_max_text_length}文字）</span>${icon("chevronDown")}</summary>
+          <div class="settings-grid cute-advanced-fold__body">
+            ${renderRangeField("全体速度", "tts_speed", 0.5, 2, 0.1, `${settings.tts_speed.toFixed(1)}倍`)}
+            ${renderRangeField("全体音量", "tts_volume", 0, 2, 0.1, settings.tts_volume.toFixed(1))}
+            ${renderRangeField("全体ピッチ", "tts_pitch", -1, 1, 0.1, settings.tts_pitch.toFixed(1))}
+            ${renderRangeField("全体抑揚", "tts_intonation", 0, 2, 0.1, settings.tts_intonation.toFixed(1))}
+
+            <label class="field">
+              <div class="field__header">
+                <span>読み上げ文字数</span>
+                <strong data-value-label="tts_max_text_length">${settings.tts_max_text_length}文字</strong>
+              </div>
+              <input type="number" min="${TTS_TEXT_LENGTH_MIN}" max="${TTS_TEXT_LENGTH_MAX}" step="1" value="${settings.tts_max_text_length}" data-settings-field="tts_max_text_length" />
+            </label>
+
+            ${renderSwitch("接続パネル下固定", "tts_keep_panel_bottom", settings.tts_keep_panel_bottom)}
+            ${renderSwitch("移動読み上げ", "voice_move_announce_enabled", settings.voice_move_announce_enabled)}
+          </div>
+        </details>
 
         ${renderAutoJoinRules(settings)}
         ${renderDictionaryRules(settings)}
@@ -17607,6 +17684,10 @@ function handleClick(event) {
       if (guildId) {
         void createGuardGuildInvite(guildId);
       }
+    } else if (action === "toggle-theme") {
+      state.theme = state.theme === "light" ? "dark" : "light";
+      saveThemePreference(state.theme);
+      render();
     } else if (action === "toggle-guild-list") {
       state.guildListCollapsed = !state.guildListCollapsed;
       if (!state.guildListCollapsed) {
@@ -18601,6 +18682,10 @@ function icon(name, label = "") {
     server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
     settings: '<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1A2 2 0 1 1 4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9L4.2 7A2 2 0 1 1 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 .9-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1A1.7 1.7 0 0 0 21 10h.1a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
     shield: '<path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/><path d="m9 12 2 2 4-4"/>',
+    sliders: '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>',
+    sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
     success: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
     terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
     ticket: '<path d="M2 9a3 3 0 0 0 0 6v3a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3a3 3 0 0 0 0-6V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/>',
@@ -18675,5 +18760,259 @@ function renderGuardOperatorNotices() {
         ${renderOperatorNoticeFields(state.guard.operatorNoticesForm, channels, "guard", unavailable)}
       </form>
     </section>
+  `;
+}
+
+function readInitialTheme() {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function saveThemePreference(theme) {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme === "light" ? "light" : "dark");
+  } catch {
+    // ストレージが使えない環境でも現在セッションのテーマ切替は継続する。
+  }
+}
+
+const ONE_NAV_GROUPS = [
+  { id: "chat", label: "あいさつ・チャット", ids: ["welcome-message", "leave-message", "global-chat", "sticky-message"] },
+  { id: "voice", label: "ボイス・読み上げ", ids: ["tts", "vc-notification", "temporary-vc"] },
+  { id: "community", label: "交流・コミュニティ", ids: ["ticket", "role-panel", "server-rank", "bump-rank"] },
+  { id: "manage", label: "お知らせ・管理", ids: ["operator-notices", "audit-log", "admin"] },
+];
+
+const GUARD_NAV_GROUPS = [
+  { id: "start", label: "かんたん防御", ids: ["security", "verification"] },
+  { id: "protect", label: "荒らし・参加ガード", ids: ["moderation", "bot-check", "invitation", "risk"] },
+  { id: "records", label: "記録・共有", ids: ["logging", "abuse-registry"] },
+  { id: "manage", label: "お知らせ・管理", ids: ["operator-notices", "audit-log", "admin"] },
+];
+
+function renderGroupedNavItems(product, items, renderItemFn) {
+  const groups = product === "guard" ? GUARD_NAV_GROUPS : ONE_NAV_GROUPS;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const renderedIds = new Set();
+  const sections = [];
+  for (const group of groups) {
+    const groupItems = group.ids.map((id) => byId.get(id)).filter(Boolean);
+    if (!groupItems.length) {
+      continue;
+    }
+    groupItems.forEach((item) => renderedIds.add(item.id));
+    sections.push(`
+      <div class="nav-group" data-nav-group="${escapeAttribute(group.id)}">
+        <div class="nav-group__label">${escapeHtml(group.label)}</div>
+        <div class="nav-group__items">
+          ${groupItems.map(renderItemFn).join("")}
+        </div>
+      </div>
+    `);
+  }
+  const leftovers = items.filter((item) => !renderedIds.has(item.id));
+  if (leftovers.length) {
+    sections.push(`
+      <div class="nav-group">
+        <div class="nav-group__label">その他</div>
+        <div class="nav-group__items">
+          ${leftovers.map(renderItemFn).join("")}
+        </div>
+      </div>
+    `);
+  }
+  return sections.join("");
+}
+
+function oneNavFeatureStatus(pageId) {
+  if (!state.selectedGuildId || state.guildDataGuildId !== state.selectedGuildId) {
+    return null;
+  }
+  if (pageId === "tts") {
+    if (!state.savedSettings) {
+      return null;
+    }
+    return state.savedSettings.tts_enabled ? "on" : "off";
+  }
+  const f = state.savedFeatureSettings ? normalizeFeatureSettings(state.savedFeatureSettings) : null;
+  if (!f) {
+    return null;
+  }
+  if (pageId === "welcome-message") {
+    const s = normalizeWelcomeMessageSettings(f.welcome_message);
+    return s.enabled && s.channel_id && s.message ? "on" : s.enabled ? "partial" : "off";
+  }
+  if (pageId === "leave-message") {
+    const s = normalizeWelcomeMessageSettings(f.leave_message);
+    return s.enabled && s.channel_id && s.message ? "on" : s.enabled ? "partial" : "off";
+  }
+  if (pageId === "global-chat") {
+    return normalizeNullableString(f.global_chat_channel_id) ? "on" : "off";
+  }
+  if (pageId === "sticky-message") {
+    return Array.isArray(f.sticky_messages) && f.sticky_messages.length > 0 ? "on" : "off";
+  }
+  if (pageId === "vc-notification") {
+    const s = normalizeVcNotificationSettings(f.vc_notification);
+    return s.notification_channel_id && (!s.role_id || s.reaction_channel_id) ? "on" : (s.notification_channel_id || s.reaction_channel_id || s.role_id) ? "partial" : "off";
+  }
+  if (pageId === "temporary-vc") {
+    const s = normalizeTemporaryVoiceSettings(f.temporary_voice);
+    return s.trigger_channel_id && s.category_id ? "on" : (s.trigger_channel_id || s.category_id) ? "partial" : "off";
+  }
+  if (pageId === "ticket") {
+    const s = normalizeTicketSettings(f.ticket);
+    return s.category_id && s.staff_role_id && s.panel_channel_id ? (s.panel_message_id ? "on" : "partial") : (s.category_id || s.staff_role_id || s.panel_channel_id) ? "partial" : "off";
+  }
+  if (pageId === "role-panel") {
+    const s = normalizeRolePanelSettings(f.role_panel);
+    const hasOpts = s.options.some((opt) => opt.emoji && opt.role_id);
+    return s.channel_id && hasOpts ? (s.message_id ? "on" : "partial") : (s.channel_id || hasOpts) ? "partial" : "off";
+  }
+  if (pageId === "bump-rank") {
+    const s = normalizeBumpRankSettings(f.bump_rank);
+    return s.channel_id && s.role_id ? "on" : (s.channel_id || s.role_id) ? "partial" : "off";
+  }
+  if (pageId === "server-rank") {
+    const s = normalizeBumpRankSettings(f.bump_rank);
+    return s.ranking_channel_id && s.reset_interval !== "none" ? "on" : s.active_ranking_sources.length > 0 ? "partial" : "off";
+  }
+  if (pageId === "operator-notices") {
+    return normalizeOperatorNoticeSettings(f.operator_notices).enabled ? "on" : "off";
+  }
+  return null;
+}
+
+function guardNavFeatureStatus(featureId) {
+  if (state.guard.source !== "api" || !state.guard.hasLoadedApiSettings) {
+    return null;
+  }
+  const guild = activeGuardSelectedGuild();
+  if (!guild?.id) {
+    return null;
+  }
+  const findRow = (rows) => (Array.isArray(rows) ? rows.find((item) => item.guild_id === guild.id) : null) ?? null;
+  if (featureId === "verification") {
+    const row = findRow(state.guard.verificationSettings);
+    if (!row || !row.enabled) {
+      return "off";
+    }
+    return row.button_channel_id && row.log_channel_id && row.role_id ? "on" : "partial";
+  }
+  if (featureId === "security") {
+    const row = findRow(state.guard.securitySettings);
+    if (!row) {
+      return "off";
+    }
+    const anyOn = Boolean(
+      row.anti_nuke?.enabled ||
+      row.phishing?.enabled ||
+      row.raid_mode?.enabled ||
+      row.escalation?.enabled ||
+      row.trust?.enabled ||
+      row.backup?.auto_snapshot_enabled,
+    );
+    return anyOn ? "on" : "off";
+  }
+  if (featureId === "bot-check") {
+    const row = findRow(state.guard.botCheckSettings);
+    return row?.enabled ? "on" : "off";
+  }
+  if (featureId === "invitation") {
+    const row = findRow(state.guard.invitationSettings);
+    return row?.enabled ? "on" : "off";
+  }
+  if (featureId === "moderation") {
+    const row = findRow(state.guard.moderationSettings);
+    if (!row) {
+      return "off";
+    }
+    const anyOn = Boolean(row.external_apps_blocked) || Object.values(row.features ?? {}).some((item) => item?.enabled);
+    return anyOn ? "on" : "off";
+  }
+  if (featureId === "risk") {
+    const row = findRow(state.guard.riskSettings);
+    return row?.enabled ? "on" : "off";
+  }
+  if (featureId === "logging") {
+    const row = findRow(state.guard.loggingSettings);
+    if (!row) {
+      return "off";
+    }
+    const events = Object.values(row.events ?? {});
+    if (events.some((ev) => ev?.enabled && ev?.channel_id)) {
+      return "on";
+    }
+    if (events.some((ev) => ev?.enabled || ev?.channel_id)) {
+      return "partial";
+    }
+    return "off";
+  }
+  if (featureId === "operator-notices") {
+    const row = findRow(state.guard.operatorNoticesSettings);
+    return row ? (row.enabled !== false ? "on" : "off") : "on";
+  }
+  return null;
+}
+
+function renderNavStatusBadge(status) {
+  if (status === "on") {
+    return `<span class="nav-status-pill nav-status-pill--on" title="設定済み・ON">ON</span>`;
+  }
+  if (status === "partial") {
+    return `<span class="nav-status-pill nav-status-pill--partial" title="あと少しで完了">途中</span>`;
+  }
+  return "";
+}
+
+function workspaceMascotTip(product, pageId) {
+  if (product === "guard") {
+    const tips = {
+      security: "まずはプリセットを1回押すだけでOK！迷ったら「バランス推奨」が安心だよ。",
+      verification: "ボタンを置くチャンネル・ログ・ロールの3つを選ぶだけで認証が完成するよ。",
+      moderation: "気になる項目だけスイッチONにすると、詳しい設定が開くよ。",
+      logging: "残したいログだけONにして送信先チャンネルを選ぼう！",
+      "bot-check": "ONにすると、新しいBOTが来たときに管理者DMで承認できるよ。",
+      invitation: "招待リンクを自動で消したいサーバー向けのシンプル設定だよ。",
+      risk: "あやしい参加者を0〜100%でチェックして、管理者へお知らせできるよ。",
+      "abuse-registry": "悪質な荒らしアカウントを報告したり、審査状況を確認できるよ。",
+      "operator-notices": "アップデートやメンテナンスのお知らせを届ける先を決められるよ。",
+      "audit-log": "いつ・だれが設定を変えたか、あとからすぐ振り返れるよ。",
+    };
+    return tips[pageId] ?? "設定を変えたら、右上のほしボタン「変更を保存」を押してね！";
+  }
+  const oneTips = {
+    "welcome-message": "新しい仲間をお出迎えしよう！下のタグを押すと文章にポンッと入るよ。",
+    "leave-message": "メンバーが抜けたときのお知らせ文をやさしく設定できるよ。",
+    tts: "まずは「読み上げ」をONにして好きな声を選ぶだけで使えるよ！",
+    "global-chat": "チャンネルを1つ選ぶだけで、他サーバーとつながるよ。",
+    "sticky-message": "大事なお知らせをチャンネルの一番下にずっと表示しておけるよ。",
+    "vc-notification": "VCに入ったときのお知らせチャンネルを選ぶだけで準備OK！",
+    ticket: "カテゴリ・スタッフロール・設置チャンネルの3つをそろえて送信しよう。",
+    "role-panel": "絵文字とロールをセットにして、リアクションで付与できるよ。",
+    "temporary-vc": "入るだけで自分だけのVCができるよ！入口VCとカテゴリを選ぼう。",
+    "server-rank": "みんなのアクティブ度をランキングで楽しく見える化できるよ。",
+    "bump-rank": "BumpやUpから2時間後にリマインドしてお知らせできるよ。",
+    "operator-notices": "Discatからのお知らせを受け取るチャンネルを選べるよ。",
+    "audit-log": "これまでの設定変更をまとめて確認できるよ。",
+  };
+  return oneTips[pageId] ?? "設定を変えたら、右上のほしボタン「変更を保存」を押してね！";
+}
+
+function renderWorkspaceMascotBubble(product, pageId) {
+  if (pageId === "admin") {
+    return "";
+  }
+  const mascotUrl = product === "guard" ? GUARD_MASCOT_URL : MASCOT_URL;
+  const tip = workspaceMascotTip(product, pageId);
+  return `
+    <div class="mascot-helper" aria-label="設定のヒント">
+      <img class="mascot-helper__avatar" src="${escapeAttribute(mascotUrl)}" alt="" />
+      <p class="mascot-helper__bubble">${escapeHtml(tip)}</p>
+    </div>
   `;
 }
