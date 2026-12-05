@@ -9471,7 +9471,7 @@ button:disabled,
 [data-tab="vc-notification"], [data-sticker-tab="vc-notification"], [data-tab="operator-notices"], [data-sticker-tab="operator-notices"] { --sticker: var(--st-star); }
 [data-tab="ticket"], [data-sticker-tab="ticket"], [data-tab="role-panel"], [data-sticker-tab="role-panel"] { --sticker: var(--st-pink); }
 [data-tab="temporary-vc"], [data-sticker-tab="temporary-vc"] { --sticker: var(--st-sky); }
-[data-tab="server-rank"], [data-sticker-tab="server-rank"], [data-tab="bump-rank"], [data-sticker-tab="bump-rank"] { --sticker: var(--st-lime); }
+[data-tab="server-rank"], [data-sticker-tab="server-rank"], [data-tab="bump-rank"], [data-sticker-tab="bump-rank"], [data-tab="fortune"], [data-sticker-tab="fortune"] { --sticker: var(--st-lime); }
 [data-tab="audit-log"], [data-sticker-tab="audit-log"], [data-tab="admin"], [data-sticker-tab="admin"] { --sticker: var(--st-slate); }
 /* (Guard) */
 [data-guard-feature="verification"], [data-sticker-guard-feature="verification"] { --sticker: var(--st-sky); }

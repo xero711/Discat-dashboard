@@ -140,6 +140,7 @@ const AUDIT_FIELD_LABELS = {
   leave_message: "退出メッセージ",
   message: "メッセージ",
   global_chat_channel_id: "グローバルチャット",
+  fortune_channel_id: "おみくじチャンネル",
   sticky_messages: "固定メッセージ",
   vc_notification: "VC通知",
   bump_rank: "Bump/Upランク",
@@ -367,6 +368,15 @@ const SETTINGS_PAGES = [
     description: "掲示板通知とランキング",
     help: "DISBOARDの/bumpとディス速の/up成功を検知し、2時間後の再実行通知とBump/Upポイントを管理します。",
     icon: "activity",
+    view: "features",
+  },
+  {
+    id: "fortune",
+    label: "おみくじ",
+    eyebrow: "交流",
+    description: "/fortune の利用チャンネル",
+    help: "チャンネルを指定すると、/fortune（おみくじ）はそのチャンネルでのみ使えます。未設定ならどのチャンネルでも使えます。",
+    icon: "sparkle",
     view: "features",
   },
   {
@@ -4138,6 +4148,7 @@ function normalizeFeatureSettings(featureSettings) {
     welcome_message: normalizeWelcomeMessageSettings(featureSettings?.welcome_message),
     leave_message: normalizeWelcomeMessageSettings(featureSettings?.leave_message),
     global_chat_channel_id: normalizeNullableString(featureSettings?.global_chat_channel_id) ?? "",
+    fortune_channel_id: normalizeNullableString(featureSettings?.fortune_channel_id) ?? "",
     sticky_messages: Array.isArray(featureSettings?.sticky_messages)
       ? featureSettings.sticky_messages
       : [],
@@ -4461,6 +4472,7 @@ function comparableFeatureSettings(featureSettings) {
     welcome_message: comparableWelcomeMessageSettings(featureSettings.welcome_message),
     leave_message: comparableWelcomeMessageSettings(featureSettings.leave_message),
     global_chat_channel_id: normalizeNullableString(featureSettings.global_chat_channel_id),
+    fortune_channel_id: normalizeNullableString(featureSettings.fortune_channel_id),
     sticky_messages: (featureSettings.sticky_messages ?? []).map((rule) => ({
       channel_id: rule.channel_id,
       content: rule.content,
@@ -5213,6 +5225,11 @@ function buildFeatureSettingsPatch() {
   if (pageId === "global-chat") {
     return {
       global_chat_channel_id: normalizeNullableString(state.featureSettings.global_chat_channel_id),
+    };
+  }
+  if (pageId === "fortune") {
+    return {
+      fortune_channel_id: normalizeNullableString(state.featureSettings.fortune_channel_id),
     };
   }
   if (pageId === "sticky-message") {
@@ -15316,6 +15333,7 @@ function renderFeatureSettingsForm() {
     "role-panel": () => renderRolePanelSettings(textChannels, roles),
     "server-rank": () => renderServerRankSettings(textChannels),
     "bump-rank": () => renderBumpRankSettings(textChannels, roles),
+    "fortune": () => renderFortuneSettings(textChannels),
   }[page.id]?.() ?? renderGlobalChatSettings(textChannels);
 
   return `
@@ -15418,6 +15436,39 @@ function renderGlobalChatSettings(textChannels) {
           <strong>${selectedGlobalChannel ? `#${escapeHtml(selectedGlobalChannel.name)}` : "未設定"}</strong>
         </div>
       </div>
+    </section>
+  `;
+}
+
+function renderFortuneSettings(textChannels) {
+  const channelId = state.featureSettings.fortune_channel_id;
+  const selectedChannel = textChannels.find((channel) => channel.id === channelId);
+  const missingChannel = channelId && !selectedChannel;
+  return `
+    <section class="feature-card" aria-label="おみくじ">
+      <div class="feature-card__header">
+        <div class="panel-heading">
+          ${icon("sparkle")}<h2>おみくじ</h2>
+        </div>
+        <span class="feature-status ${channelId ? "feature-status--on" : ""}">
+          ${channelId ? "チャンネル限定" : "全チャンネル"}
+        </span>
+      </div>
+      <div class="settings-grid">
+        <label class="field">
+          <span>利用できるチャンネル</span>
+          <select ${renderPersistentOptionListAttributes(textChannels)} data-feature-field="fortune_channel_id" ${selectedGuildCanConfigure() && !state.ttsOptions ? "disabled" : ""}>
+            <option value="">未設定（どのチャンネルでも利用可能）</option>
+            ${missingChannel ? `<option value="${escapeAttribute(channelId)}" selected>不明なチャンネル (${escapeHtml(channelId)})</option>` : ""}
+            ${textChannels.map((channel) => `<option value="${escapeAttribute(channel.id)}" ${channel.id === channelId ? "selected" : ""}>#${escapeHtml(channel.name)}</option>`).join("")}
+          </select>
+        </label>
+        <div class="field feature-summary">
+          <span>現在の設定</span>
+          <strong>${selectedChannel ? `#${escapeHtml(selectedChannel.name)} でのみ利用可能` : missingChannel ? "削除されたチャンネル（どこでも利用可能）" : "どのチャンネルでも利用可能"}</strong>
+        </div>
+      </div>
+      <p class="guard-inline-hint">指定したチャンネル以外で /fortune を実行すると、本人にだけ利用できるチャンネルが案内されます。チャンネル内のスレッドでも利用できます。</p>
     </section>
   `;
 }
@@ -18814,7 +18865,7 @@ function saveThemePreference(theme) {
 const ONE_NAV_GROUPS = [
   { id: "chat", label: "あいさつ・チャット", ids: ["welcome-message", "leave-message", "global-chat", "sticky-message"] },
   { id: "voice", label: "ボイス・読み上げ", ids: ["tts", "vc-notification", "temporary-vc"] },
-  { id: "community", label: "交流・コミュニティ", ids: ["ticket", "role-panel", "server-rank", "bump-rank"] },
+  { id: "community", label: "交流・コミュニティ", ids: ["ticket", "role-panel", "server-rank", "bump-rank", "fortune"] },
   { id: "manage", label: "お知らせ・管理", ids: ["operator-notices", "audit-log", "admin"] },
 ];
 
@@ -18883,6 +18934,10 @@ function oneNavFeatureStatus(pageId) {
   }
   if (pageId === "global-chat") {
     return normalizeNullableString(f.global_chat_channel_id) ? "on" : "off";
+  }
+  if (pageId === "fortune") {
+    // /fortune is always usable; a channel only narrows where.
+    return "on";
   }
   if (pageId === "sticky-message") {
     return Array.isArray(f.sticky_messages) && f.sticky_messages.length > 0 ? "on" : "off";
@@ -19028,6 +19083,7 @@ function workspaceMascotTip(product, pageId) {
     "temporary-vc": "入るだけで自分だけのVCができるよ！入口VCとカテゴリを選ぼう。",
     "server-rank": "みんなのアクティブ度をランキングで楽しく見える化できるよ。",
     "bump-rank": "BumpやUpから2時間後にリマインドしてお知らせできるよ。",
+    fortune: "チャンネルを選ぶと、おみくじはそこ専用になるよ。未設定ならどこでも引けるよ！",
     "operator-notices": "Discatからのお知らせを受け取るチャンネルを選べるよ。",
     "audit-log": "これまでの設定変更をまとめて確認できるよ。",
   };
