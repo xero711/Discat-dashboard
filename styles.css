@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Mochiy+Pop+P+One&family=Zen+Maru+Gothic:wght@400;500;700;900&display=swap");
+/* Google Fonts loaded non-blocking via <link> in index.html */
 
 /* Discat Dashboard styles.
    The original stylesheet lives in the `legacy` cascade layer (colours, sizes and radii mapped onto tokens).
@@ -13,7 +13,6 @@
   background: #170d28;
   color: #fff7ff;
   font-synthesis: none;
-  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   --font-ui: "M PLUS Rounded 1c", "Yu Gothic UI", "Meiryo", ui-rounded, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: "M PLUS Rounded 1c", "Yu Gothic UI", "Meiryo", ui-rounded, ui-sans-serif, system-ui, sans-serif;
@@ -12607,4 +12606,11 @@ html[data-starfield="active"] body::before,
 html[data-starfield="active"] body.body--light::before {
   opacity: 0;
   transition: opacity 450ms ease;
+}
+
+/* Skip layout/paint cost for off-screen list items on large playlists & audit logs */
+.playlist-track-row,
+.audit-log-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }

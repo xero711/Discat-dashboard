@@ -23,9 +23,11 @@ const GUARD_STATUS_REFRESH_INTERVAL_MS = 10000;
 const GUARD_STATUS_FAILURE_THRESHOLD = 3;
 const API_READ_RETRY_DELAYS_MS = [0, 450, 1200];
 const GUARD_RECONNECT_DELAYS_MS = [1200, 3000, 7000];
-const GUARD_OPERATION_POLL_INITIAL_MS = 750;
+const GUARD_OPERATION_POLL_INITIAL_MS = 180;
 const GUARD_OPERATION_POLL_MAX_MS = 1000;
 const GUARD_OPERATION_TIMEOUT_MS = 55000;
+const GUARD_MUTATION_TIMEOUT_MS = 25000;
+const ONE_GUILD_CACHE_TTL_MS = 45000;
 const GUARD_PANEL_SUCCESS_STATUSES = new Set(["published", "disabled", "unchanged"]);
 const GUILD_OPTIONS_REFRESH_INTERVAL_MS = 60000;
 // サーバー一覧の再確認: BOT招待ページを開いてからこの時間内に画面へ戻ったときだけ自動で再確認する。
@@ -1211,6 +1213,10 @@ let statusToastAutoDismissTimerId = null;
 let lastAutoDismissToastSignature = "";
 let renderedToastSignatures = new Set();
 let renderedUnsavedBarVisible = false;
+let lastDocumentMetaKey = "";
+const oneGuildDataCache = new Map();
+const oneGuildMutationSeq = new Map();
+let oneGuildSessionEpoch = 0;
 const dashboardAccessRequests = new Map();
 const dashboardAccessLoggedInMemory = new Set();
 let turnstileScriptPromise = null;
@@ -1220,7 +1226,10 @@ let playlistAnimationFrameId = null;
 let lastPlaylistPointerToggleTrackId = "";
 let lastPlaylistPointerToggleAt = 0;
 let renderDeferredForActiveControl = false;
+let renderDeferredForActiveControlImmediate = false;
 let deferredRenderFlushTimerId = null;
+let renderDeferredForAudio = false;
+let deferredAudioRenderFlushTimerId = null;
 const delayedLoadingUi = new Map();
 const connectionLoadingUi = {
   key: null,
@@ -1232,6 +1241,7 @@ const connectionLoadingUi = {
 };
 root.addEventListener("pointerdown", handlePointerDown);
 root.addEventListener("pointerdown", handleDeferredRenderPointerDown, true);
+root.addEventListener("pointerenter", handlePlaylistWarmPointer, true);
 root.addEventListener("click", handleClick);
 root.addEventListener("auxclick", handleAuxClick);
 root.addEventListener("change", handleChange);
@@ -1612,14 +1622,20 @@ async function loadOneDashboardData() {
   const token = getAuthToken();
   if (token) {
     state.security.loading = false;
-    await Promise.all([
-      loadServiceStatus({ silent: true, hydrate: false }),
-      state.user ? Promise.resolve() : loadAccount(),
-    ]);
-    if (!state.user || !getAuthToken()) {
-      await loadTurnstileConfig({ silent: true, renderAfter: false });
-      render();
-      return;
+    if (!state.user) {
+      await Promise.all([
+        loadServiceStatus({ silent: true, hydrate: false }),
+        loadAccount(),
+      ]);
+      if (!state.user || !getAuthToken()) {
+        await loadTurnstileConfig({ silent: true, renderAfter: false });
+        render();
+        return;
+      }
+    } else {
+      // Already authenticated (e.g. Guard -> One switch): refresh status concurrently
+      // instead of blocking guild/playlist/audit loads behind /host/public-status.
+      void loadServiceStatus({ silent: true, hydrate: false });
     }
     if (state.selectedGuildId) {
       void ensureDashboardAccessLogged("one", state.selectedGuildId);
@@ -1633,9 +1649,12 @@ async function loadOneDashboardData() {
     ) {
       await loadGuildData(state.selectedGuildId);
     } else if (state.user && activeSettingsView() === "user") {
-      // Back on My Page (for example from Guard): load the activity too, and refresh the
-      // playlist so its short-lived preview links are valid again.
-      void loadPlaylist({ silent: true });
+      // Back on My Page (for example from Guard): refresh activity, and refresh
+      // playlist only when preview tokens are absent or getting stale.
+      const playlistAgeMs = state.playlist?.received_at ? Date.now() - state.playlist.received_at : Infinity;
+      if (!state.playlist || playlistAgeMs > PLAYLIST_PREVIEW_TOKEN_MAX_AGE_MS * 0.65) {
+        void loadPlaylist({ silent: true });
+      }
       void loadUserActivity({ silent: true });
     }
     render();
@@ -1690,10 +1709,6 @@ async function loadGuardDashboardData() {
 
   render();
   await ensureGuardDashboardReady({ reason: "initial", silent: true, renderAfter: false });
-  hydrateGuardVerificationForm();
-  hydrateGuardBotCheckForm();
-  hydrateGuardSecurityForm();
-  hydrateGuardModerationForm();
   syncGuardAuditGuildId();
   const guildId = selectedAuditGuildId("guard");
   if (guildId) {
@@ -1749,36 +1764,45 @@ function syncDocumentAuthPresentation(authState = dashboardAuthPresentationState
 function updateDocumentForProduct(authState = dashboardAuthPresentationState()) {
   const product = PRODUCT_META[state.activeProduct] ?? PRODUCT_META.one;
   const isGuard = product.id === "guard";
-  const description = isGuard
-    ? "認証、監査ログ、ブラウザーの重複検知を管理するDiscat Guardセキュリティダッシュボード"
-    : "Discat Botの導入、設定、読み上げを管理するDiscat Oneダッシュボード";
-  const ogImage = isGuard ? GUARD_OG_IMAGE_URL : ONE_OG_IMAGE_URL;
-  const shareUrl = isGuard ? `${PUBLIC_DASHBOARD_URL}guard/` : `${PUBLIC_DASHBOARD_URL}one/`;
   const isLight = state.theme === "light";
-  document.title = `${product.label} Dashboard`;
-  setMetaContent("description", description);
-  setMetaContent(
-    "theme-color",
-    isLight ? (isGuard ? "#eef6ff" : "#f8f3ff") : (isGuard ? "#0d1a35" : "#191640"),
-  );
-  setMetaContent("color-scheme", isLight ? "light" : "dark");
-  setMetaContent("og:site_name", product.label, "property");
-  setMetaContent("og:title", `${product.label} Dashboard`, "property");
-  setMetaContent("og:description", description, "property");
-  setMetaContent("og:url", shareUrl, "property");
-  setMetaContent("og:image", ogImage, "property");
-  setMetaContent("og:image:url", ogImage, "property");
-  setMetaContent("og:image:secure_url", ogImage, "property");
-  setMetaContent("og:image:alt", `${product.label} Dashboard`, "property");
-  setMetaContent("twitter:title", `${product.label} Dashboard`);
-  setMetaContent("twitter:description", description);
-  setMetaContent("twitter:image", ogImage);
-  setMetaContent("twitter:image:src", ogImage);
-  setSiteIcon(isGuard ? GUARD_SITE_ICON_URL : ONE_SITE_ICON_URL);
-  document.documentElement.dataset.dashboardProduct = product.id;
-  document.documentElement.dataset.dashboardTheme = isLight ? "light" : "dark";
-  document.body.classList.toggle("body--guard", isGuard);
-  document.body.classList.toggle("body--light", isLight);
+  const metaKey = `${product.id}:${isLight ? "light" : "dark"}`;
+  if (metaKey !== lastDocumentMetaKey) {
+    lastDocumentMetaKey = metaKey;
+    const description = isGuard
+      ? "認証、監査ログ、ブラウザーの重複検知を管理するDiscat Guardセキュリティダッシュボード"
+      : "Discat Botの導入、設定、読み上げを管理するDiscat Oneダッシュボード";
+    const ogImage = isGuard ? GUARD_OG_IMAGE_URL : ONE_OG_IMAGE_URL;
+    const shareUrl = isGuard ? `${PUBLIC_DASHBOARD_URL}guard/` : `${PUBLIC_DASHBOARD_URL}one/`;
+    document.title = `${product.label} Dashboard`;
+    setMetaContent("description", description);
+    setMetaContent(
+      "theme-color",
+      isLight ? (isGuard ? "#eef6ff" : "#f8f3ff") : (isGuard ? "#0d1a35" : "#191640"),
+    );
+    setMetaContent("color-scheme", isLight ? "light" : "dark");
+    setMetaContent("og:site_name", product.label, "property");
+    setMetaContent("og:title", `${product.label} Dashboard`, "property");
+    setMetaContent("og:description", description, "property");
+    setMetaContent("og:url", shareUrl, "property");
+    setMetaContent("og:image", ogImage, "property");
+    setMetaContent("og:image:url", ogImage, "property");
+    setMetaContent("og:image:secure_url", ogImage, "property");
+    setMetaContent("og:image:alt", `${product.label} Dashboard`, "property");
+    setMetaContent("twitter:title", `${product.label} Dashboard`);
+    setMetaContent("twitter:description", description);
+    setMetaContent("twitter:image", ogImage);
+    setMetaContent("twitter:image:src", ogImage);
+    setSiteIcon(isGuard ? GUARD_SITE_ICON_URL : ONE_SITE_ICON_URL);
+    if (document.documentElement.dataset.dashboardProduct !== product.id) {
+      document.documentElement.dataset.dashboardProduct = product.id;
+    }
+    const nextTheme = isLight ? "light" : "dark";
+    if (document.documentElement.dataset.dashboardTheme !== nextTheme) {
+      document.documentElement.dataset.dashboardTheme = nextTheme;
+    }
+    document.body.classList.toggle("body--guard", isGuard);
+    document.body.classList.toggle("body--light", isLight);
+  }
   syncDocumentAuthPresentation(authState);
 }
 
@@ -2685,21 +2709,64 @@ async function loadGuildData(guildId, options = {}) {
   }
   const requestId = state.requestIds.guildData + 1;
   state.requestIds.guildData = requestId;
+  const force = Boolean(options.force);
   const sameGuild = state.guildDataGuildId === guildId;
+  const cachedEntry = !force && !sameGuild ? readOneGuildCache(guildId) : null;
+  const cacheNow = Date.now();
+  const optionsFresh = Boolean(
+    cachedEntry?.ttsOptions &&
+    cacheNow - (cachedEntry.ttsOptionsFetchedAt || 0) < ONE_GUILD_CACHE_TTL_MS,
+  );
+  const settingsFresh = Boolean(
+    cachedEntry?.settings &&
+    cacheNow - (cachedEntry.settingsFetchedAt || 0) < ONE_GUILD_CACHE_TTL_MS,
+  );
+  const featuresFresh = Boolean(
+    cachedEntry?.featureSettings &&
+    cacheNow - (cachedEntry.featureSettingsFetchedAt || 0) < ONE_GUILD_CACHE_TTL_MS,
+  );
+  const viewDataFresh = view === "tts" ? settingsFresh : featuresFresh;
+  const cacheHitForView = Boolean(
+    cachedEntry &&
+    cachedEntry.ttsOptions &&
+    (view === "tts" ? cachedEntry.settings : cachedEntry.featureSettings),
+  );
+  const cacheFresh = Boolean(cacheHitForView && optionsFresh && viewDataFresh);
+
   state.guildDataRequestGuildId = guildId;
-  state.loading = true;
+  state.loading = !cacheHitForView;
   state.message = null;
   state.guildDataError = null;
   if (!sameGuild) {
-    state.guildDataGuildId = null;
-    state.settings = null;
-    state.ttsOptions = null;
-    state.featureSettings = null;
-    state.guildRankings = null;
-    state.guildRankingsLoading = false;
-    state.guildRankingsError = null;
-    state.savedSettings = null;
-    state.savedFeatureSettings = null;
+    if (cachedEntry) {
+      state.guildDataGuildId = guildId;
+      state.ttsOptions = cachedEntry.ttsOptions ?? null;
+      if (cachedEntry.settings && (view === "tts" || settingsFresh)) {
+        rememberSavedSettings(cachedEntry.settings);
+      } else {
+        state.settings = null;
+        state.savedSettings = null;
+      }
+      if (cachedEntry.featureSettings && (view === "features" || featuresFresh)) {
+        rememberSavedFeatureSettings(cachedEntry.featureSettings);
+      } else {
+        state.featureSettings = null;
+        state.savedFeatureSettings = null;
+      }
+      state.guildRankings = null;
+      state.guildRankingsLoading = false;
+      state.guildRankingsError = null;
+    } else {
+      state.guildDataGuildId = null;
+      state.settings = null;
+      state.ttsOptions = null;
+      state.featureSettings = null;
+      state.guildRankings = null;
+      state.guildRankingsLoading = false;
+      state.guildRankingsError = null;
+      state.savedSettings = null;
+      state.savedFeatureSettings = null;
+    }
   }
   resetDirtyViews();
   const pageId = activeSettingsPage().id;
@@ -2708,22 +2775,32 @@ async function loadGuildData(guildId, options = {}) {
     state.guildRankingsLoading = true;
     state.guildRankingsError = null;
   }
+  if (cacheFresh && !rankingsRequested) {
+    state.guildDataRequestGuildId = null;
+    state.loading = false;
+    render();
+    return;
+  }
   render();
 
   try {
-    const force = Boolean(options.force);
+    const settingsSeqAtStart = getOneGuildMutationSeq(guildId, "settings");
+    const featuresSeqAtStart = getOneGuildMutationSeq(guildId, "features");
     const tasks = [];
-    if (force || !sameGuild || !state.ttsOptions) {
+    if (force || (!sameGuild && !optionsFresh) || !state.ttsOptions) {
       tasks.push(["options", api.ttsOptions(guildId)]);
     }
-    if (view === "tts" && (force || !sameGuild || !state.settings)) {
+    if (view === "tts" && (force || (!sameGuild && !viewDataFresh) || !state.settings)) {
       tasks.push(["settings", api.settings(guildId)]);
     }
-    if (view === "features" && (force || !sameGuild || !state.featureSettings)) {
+    if (view === "features" && (force || (!sameGuild && !viewDataFresh) || !state.featureSettings)) {
       tasks.push(["features", api.featureSettings(guildId)]);
     }
     if (rankingsRequested && (force || !sameGuild || !state.guildRankings)) {
       tasks.push(["rankings", api.guildRankings(guildId, normalizedRankingPeriod())]);
+    }
+    if (!tasks.length) {
+      return;
     }
     const results = await Promise.allSettled(tasks.map(([, promise]) => promise));
     if (requestId !== state.requestIds.guildData) {
@@ -2743,18 +2820,29 @@ async function loadGuildData(guildId, options = {}) {
       }
       const value = result.value;
       if (key === "settings") {
-        rememberSavedSettings(value);
+        if (getOneGuildMutationSeq(guildId, "settings") === settingsSeqAtStart) {
+          if (!isViewDirty("tts")) {
+            rememberSavedSettings(value);
+          }
+          writeOneGuildCache(guildId, { settings: value });
+        }
       } else if (key === "options") {
         state.ttsOptions = value;
         guildOptionsRenderPending = false;
+        writeOneGuildCache(guildId, { ttsOptions: value });
       } else if (key === "features") {
-        rememberSavedFeatureSettings(value);
+        if (getOneGuildMutationSeq(guildId, "features") === featuresSeqAtStart) {
+          if (!isViewDirty("features")) {
+            rememberSavedFeatureSettings(value);
+          }
+          writeOneGuildCache(guildId, { featureSettings: value });
+        }
       } else if (key === "rankings") {
         state.guildRankings = normalizeGuildRankings(value);
       }
     });
     state.guildDataGuildId = guildId;
-    if (coreError) {
+    if (coreError && !cacheHitForView) {
       state.guildDataError = coreError;
       state.message = coreError;
     }
@@ -2762,8 +2850,10 @@ async function loadGuildData(guildId, options = {}) {
     if (requestId !== state.requestIds.guildData) {
       return;
     }
-    state.guildDataError = error instanceof Error ? error.message : "サーバー設定を取得できませんでした。";
-    state.message = state.guildDataError;
+    if (!cacheHitForView) {
+      state.guildDataError = error instanceof Error ? error.message : "サーバー設定を取得できませんでした。";
+      state.message = state.guildDataError;
+    }
   } finally {
     if (requestId === state.requestIds.guildData) {
       state.guildDataRequestGuildId = null;
@@ -2807,13 +2897,16 @@ async function refreshSelectedGuildOptions(options = {}) {
       guildOptionsRenderPending = true;
     }
     state.ttsOptions = nextOptions;
+    if (typeof writeOneGuildCache === "function") {
+      writeOneGuildCache(guildId, { ttsOptions: nextOptions });
+    }
     if (
       guildOptionsRenderPending &&
         options.renderAfter !== false &&
         !shouldDeferGuildOptionsRender()
     ) {
       guildOptionsRenderPending = false;
-      render();
+      render({ background: true });
     }
   } catch {
     // Keep the current options; regular status refresh handles visible errors.
@@ -2884,7 +2977,7 @@ async function loadServiceStatus(options = {}) {
     if (requestId === state.requestIds.serviceStatus) {
       const statusChanged = previousSignature !== serviceStatusRenderSignature(state.serviceStatus);
       if (!options.silent || wasBlocked || statusChanged) {
-        render();
+        render({ background: Boolean(options.silent && !wasBlocked && !serviceBlockedActive()) });
       }
       if (wasBlocked && !serviceBlockedActive() && options.hydrate !== false) {
         void ensureInteractiveWhenServiceOnline();
@@ -2948,7 +3041,7 @@ async function loadHostData(options = {}) {
     state.hostInFlight = false;
     if (requestId === state.requestIds.host) {
       state.hostLoading = false;
-      render();
+      render({ background: Boolean(options.silent) });
     }
   }
 }
@@ -2986,7 +3079,7 @@ async function loadAdminPlaylists(options = {}) {
   } finally {
     if (requestId === state.requestIds.adminPlaylists) {
       state.adminPlaylistsLoading = false;
-      render();
+      render({ background: Boolean(options.silent) });
     }
   }
 }
@@ -3020,7 +3113,7 @@ async function loadPlaylist(options = {}) {
   } finally {
     if (requestId === state.requestIds.playlist) {
       state.playlistLoading = false;
-      render();
+      render({ background: Boolean(options.silent) });
     }
   }
 }
@@ -3051,7 +3144,7 @@ async function loadUserActivity(options = {}) {
   } finally {
     if (requestId === state.requestIds.activity) {
       state.userActivityLoading = false;
-      render();
+      render({ background: Boolean(options.silent) });
     }
   }
 }
@@ -3440,39 +3533,55 @@ async function uploadPlaylistFiles(files) {
     skippedCount: 0,
     provider: "音声ファイル",
   });
+  const uploadSessionEpoch = oneGuildSessionEpoch;
   try {
-    for (const [index, file] of selectedFiles.entries()) {
-      state.playlistImportProgress = normalizePlaylistImportProgress({
-        source: "upload",
-        phase: "uploading",
-        total: selectedFiles.length,
-        processed: index,
-        importedCount: uploadedCount,
-        skippedCount: failures.length,
-        filename: file.name,
-        provider: "音声ファイル",
-      });
-      render();
-      try {
-        const playlist = await api.uploadPlaylistAudio(file.name, file);
-        state.playlist = normalizePlaylist(playlist);
-        uploadedCount += 1;
-      } catch (error) {
-        failures.push(error instanceof Error ? error.message : `${file.name}を登録できませんでした。`);
+    let processedCount = 0;
+    const updateUploadProgress = (filename) => {
+      if (uploadSessionEpoch !== oneGuildSessionEpoch) {
+        return;
       }
       state.playlistImportProgress = normalizePlaylistImportProgress({
         source: "upload",
         phase: "uploading",
         total: selectedFiles.length,
-        processed: index + 1,
+        processed: processedCount,
         importedCount: uploadedCount,
         skippedCount: failures.length,
-        filename: file.name,
+        filename,
         provider: "音声ファイル",
       });
       render();
+    };
+    updateUploadProgress(selectedFiles[0]?.name ?? "");
+    for (let index = 0; index < selectedFiles.length; index += 1) {
+      if (uploadSessionEpoch !== oneGuildSessionEpoch) {
+        return;
+      }
+      const file = selectedFiles[index];
+      try {
+        const playlist = await api.uploadPlaylistAudio(file.name, file);
+        if (uploadSessionEpoch !== oneGuildSessionEpoch) {
+          return;
+        }
+        state.requestIds.playlist += 1;
+        state.playlist = normalizePlaylist(playlist);
+        uploadedCount += 1;
+      } catch (error) {
+        if (uploadSessionEpoch !== oneGuildSessionEpoch) {
+          return;
+        }
+        failures.push(error instanceof Error ? error.message : `${file.name}を登録できませんでした。`);
+      } finally {
+        processedCount += 1;
+        if (uploadSessionEpoch === oneGuildSessionEpoch && index + 1 < selectedFiles.length) {
+          updateUploadProgress(selectedFiles[index + 1].name);
+        }
+      }
     }
 
+    if (uploadSessionEpoch !== oneGuildSessionEpoch) {
+      return;
+    }
     if (uploadedCount) {
       state.playlistImportProgress = normalizePlaylistImportProgress({
         ...state.playlistImportProgress,
@@ -3497,9 +3606,11 @@ async function uploadPlaylistFiles(files) {
       });
     }
   } finally {
-    state.playlistSaving = false;
-    state.playlistDragActive = false;
-    render({ force: true });
+    if (uploadSessionEpoch === oneGuildSessionEpoch) {
+      state.playlistSaving = false;
+      state.playlistDragActive = false;
+      render({ force: true });
+    }
   }
 }
 
@@ -3947,6 +4058,7 @@ function shouldAutoRefreshHost() {
   return Boolean(
     state.user &&
       activeSettingsView() === "host" &&
+      normalizedHostAdminTab() !== "playlists" &&
       !document.hidden,
   );
 }
@@ -4894,7 +5006,7 @@ function syncDirtyControls() {
 }
 
 async function savePatch(patch, applyUpdatedSettings = rememberSavedSettings) {
-  if (!state.selectedGuildId) {
+  if (!state.selectedGuildId || state.saving) {
     return false;
   }
   const guildId = state.selectedGuildId;
@@ -4903,11 +5015,23 @@ async function savePatch(patch, applyUpdatedSettings = rememberSavedSettings) {
   state.saving = true;
   state.message = null;
   state.operationNotice = null;
+  if (typeof syncFloatingBottomDockDom === "function") {
+    syncFloatingBottomDockDom();
+  }
   render();
 
   let saved = false;
+  const sessionEpoch = oneGuildSessionEpoch;
   try {
     const updated = await api.updateSettings(guildId, patch);
+    if (sessionEpoch === oneGuildSessionEpoch) {
+      if (typeof bumpOneGuildMutationSeq === "function") {
+        bumpOneGuildMutationSeq(guildId, "settings");
+      }
+      if (typeof writeOneGuildCache === "function") {
+        writeOneGuildCache(guildId, { settings: updated });
+      }
+    }
     if (requestId === state.requestIds.save && state.selectedGuildId === guildId) {
       applyUpdatedSettings(updated);
       invalidateAuditLogs("one", guildId);
@@ -4917,6 +5041,19 @@ async function savePatch(patch, applyUpdatedSettings = rememberSavedSettings) {
     }
   } catch (error) {
     const detail = error?.payload?.detail;
+    if (
+      sessionEpoch === oneGuildSessionEpoch
+      && detail?.error_code === "SETTINGS_UPDATE_INCOMPLETE"
+      && detail.persistence_status === "committed"
+      && isObject(detail.settings)
+    ) {
+      if (typeof bumpOneGuildMutationSeq === "function") {
+        bumpOneGuildMutationSeq(guildId, "settings");
+      }
+      if (typeof writeOneGuildCache === "function") {
+        writeOneGuildCache(guildId, { settings: detail.settings });
+      }
+    }
     if (
       requestId === state.requestIds.save
       && state.selectedGuildId === guildId
@@ -4939,6 +5076,9 @@ async function savePatch(patch, applyUpdatedSettings = rememberSavedSettings) {
   } finally {
     if (requestId === state.requestIds.save) {
       state.saving = false;
+      if (typeof syncFloatingBottomDockDom === "function") {
+        syncFloatingBottomDockDom();
+      }
       render();
     }
   }
@@ -4988,17 +5128,40 @@ async function saveFeatureSettings() {
     render();
     return false;
   }
+  if (state.saving) {
+    return false;
+  }
   const requestId = state.requestIds.save + 1;
   state.requestIds.save = requestId;
   const guildId = state.selectedGuildId;
   state.saving = true;
   state.message = null;
   state.operationNotice = null;
+  if (typeof syncFloatingBottomDockDom === "function") {
+    syncFloatingBottomDockDom();
+  }
   render();
 
   let saved = false;
+  const sessionEpoch = oneGuildSessionEpoch;
+  const seqAtStart =
+    typeof getOneGuildMutationSeq === "function" ? getOneGuildMutationSeq(guildId, "features") : 0;
   try {
     const updated = await api.updateFeatureSettings(guildId, buildFeatureSettingsPatch());
+    if (sessionEpoch === oneGuildSessionEpoch) {
+      const unchangedSinceStart =
+        typeof getOneGuildMutationSeq !== "function" || getOneGuildMutationSeq(guildId, "features") === seqAtStart;
+      if (unchangedSinceStart) {
+        if (typeof bumpOneGuildMutationSeq === "function") {
+          bumpOneGuildMutationSeq(guildId, "features");
+        }
+        if (typeof writeOneGuildCache === "function") {
+          writeOneGuildCache(guildId, { featureSettings: updated });
+        }
+      } else if (typeof invalidateOneGuildFeatureCache === "function") {
+        invalidateOneGuildFeatureCache(guildId);
+      }
+    }
     if (requestId === state.requestIds.save && state.selectedGuildId === guildId) {
       rememberSavedFeatureSettings(updated);
       invalidateAuditLogs("one", guildId);
@@ -5011,6 +5174,14 @@ async function saveFeatureSettings() {
     }
   } catch (error) {
     const detail = error?.payload?.detail;
+    if (sessionEpoch === oneGuildSessionEpoch && detail?.error_code === "SETTINGS_UPDATE_INCOMPLETE" && isObject(detail.settings)) {
+      if (typeof bumpOneGuildMutationSeq === "function") {
+        bumpOneGuildMutationSeq(guildId, "features");
+      }
+      if (typeof writeOneGuildCache === "function") {
+        writeOneGuildCache(guildId, { featureSettings: detail.settings });
+      }
+    }
     if (requestId === state.requestIds.save && state.selectedGuildId === guildId
         && detail?.error_code === "SETTINGS_UPDATE_INCOMPLETE") {
       if (isObject(detail.settings)) {
@@ -5029,6 +5200,9 @@ async function saveFeatureSettings() {
   } finally {
     if (requestId === state.requestIds.save) {
       state.saving = false;
+      if (typeof syncFloatingBottomDockDom === "function") {
+        syncFloatingBottomDockDom();
+      }
       render();
     }
   }
@@ -5106,20 +5280,36 @@ async function publishTicketPanel() {
   state.operationNotice = null;
   render();
 
+  const sessionEpoch = oneGuildSessionEpoch;
   try {
     const result = await api.publishTicketPanel(
       guildId,
       ticketSettings.panel_channel_id,
       idempotencyKey,
     );
+    const seqAfterPublish =
+      sessionEpoch === oneGuildSessionEpoch && typeof bumpOneGuildMutationSeq === "function"
+        ? bumpOneGuildMutationSeq(guildId, "features")
+        : -1;
+    if (sessionEpoch === oneGuildSessionEpoch && typeof invalidateOneGuildFeatureCache === "function") {
+      invalidateOneGuildFeatureCache(guildId);
+    }
     if (requestId !== state.requestIds.ticketPanel || state.selectedGuildId !== guildId) {
       return false;
     }
     const refreshed = await api.featureSettings(guildId);
+    const stillLatestFeatureSeq =
+      sessionEpoch === oneGuildSessionEpoch
+      && (typeof getOneGuildMutationSeq !== "function" || getOneGuildMutationSeq(guildId, "features") === seqAfterPublish);
+    if (stillLatestFeatureSeq && typeof writeOneGuildCache === "function") {
+      writeOneGuildCache(guildId, { featureSettings: refreshed });
+    }
     if (requestId !== state.requestIds.ticketPanel || state.selectedGuildId !== guildId) {
       return false;
     }
-    rememberSavedFeatureSettings(refreshed);
+    if (stillLatestFeatureSeq && !isViewDirty("features")) {
+      rememberSavedFeatureSettings(refreshed);
+    }
     clearPanelPublishIdempotencyKey("ticket", guildId, idempotencyKey);
     invalidateAuditLogs("one", guildId);
     state.operationNotice = {
@@ -5183,20 +5373,36 @@ async function publishRolePanel() {
   state.operationNotice = null;
   render();
 
+  const sessionEpoch = oneGuildSessionEpoch;
   try {
     const result = await api.publishRolePanel(
       guildId,
       rolePanel.channel_id,
       idempotencyKey,
     );
+    const seqAfterPublish =
+      sessionEpoch === oneGuildSessionEpoch && typeof bumpOneGuildMutationSeq === "function"
+        ? bumpOneGuildMutationSeq(guildId, "features")
+        : -1;
+    if (sessionEpoch === oneGuildSessionEpoch && typeof invalidateOneGuildFeatureCache === "function") {
+      invalidateOneGuildFeatureCache(guildId);
+    }
     if (requestId !== state.requestIds.rolePanel || state.selectedGuildId !== guildId) {
       return false;
     }
     const refreshed = await api.featureSettings(guildId);
+    const stillLatestFeatureSeq =
+      sessionEpoch === oneGuildSessionEpoch
+      && (typeof getOneGuildMutationSeq !== "function" || getOneGuildMutationSeq(guildId, "features") === seqAfterPublish);
+    if (stillLatestFeatureSeq && typeof writeOneGuildCache === "function") {
+      writeOneGuildCache(guildId, { featureSettings: refreshed });
+    }
     if (requestId !== state.requestIds.rolePanel || state.selectedGuildId !== guildId) {
       return false;
     }
-    rememberSavedFeatureSettings(refreshed);
+    if (stillLatestFeatureSeq && !isViewDirty("features")) {
+      rememberSavedFeatureSettings(refreshed);
+    }
     clearPanelPublishIdempotencyKey("role", guildId, idempotencyKey);
     invalidateAuditLogs("one", guildId);
     state.operationNotice = {
@@ -5448,6 +5654,7 @@ async function logout() {
   const logoutRequest = api.logout().catch(() => undefined);
   clearAuthToken();
   clearTurnstileProofToken();
+  oneGuildDataCache.clear();
   resetSessionState();
   await logoutRequest;
 }
@@ -5822,6 +6029,7 @@ function resetSessionState() {
   state.security.widgetId = null;
   state.authChecking = false;
   state.loading = false;
+  state.saving = false;
   state.user = null;
   state.guilds = [];
   state.guildList = createGuildListState();
@@ -5874,6 +6082,9 @@ function resetSessionState() {
   state.activeRankingPeriod = "daily";
   state.activeUserPanelTab = "playlist";
   state.support = createDefaultSupportState();
+  oneGuildSessionEpoch += 1;
+  oneGuildDataCache.clear();
+  oneGuildMutationSeq.clear();
   resetAuditLogs("one");
   resetGuardAuthenticatedState();
   resetDirtyViews();
@@ -5996,12 +6207,24 @@ function defaultServerPageId() {
 }
 
 function render(options = {}) {
-  if (!options.force && shouldDeferRenderForActiveControl()) {
-    renderDeferredForActiveControl = true;
-    return;
+  if (!options.force) {
+    if (shouldDeferRenderForActiveControl()) {
+      renderDeferredForActiveControl = true;
+      if (!options.background) {
+        renderDeferredForActiveControlImmediate = true;
+      }
+      return;
+    }
+    if (options.background && hasPlayingPlaylistAudio()) {
+      renderDeferredForAudio = true;
+      return;
+    }
   }
   clearDeferredRenderFlushTimer();
+  clearDeferredAudioRenderFlushTimer();
   renderDeferredForActiveControl = false;
+  renderDeferredForActiveControlImmediate = false;
+  renderDeferredForAudio = false;
   stopPlaylistProgressLoop();
   const existingConnectionLayer = root.querySelector(".connection-loading-layer");
   const existingConnectionOpacity = existingConnectionLayer
@@ -6168,6 +6391,11 @@ function flushDeferredRender() {
   if (!renderDeferredForActiveControl || shouldDeferRenderForActiveControl()) {
     return;
   }
+  if (!renderDeferredForActiveControlImmediate && hasPlayingPlaylistAudio()) {
+    renderDeferredForActiveControl = false;
+    renderDeferredForAudio = true;
+    return;
+  }
   render({ force: true });
 }
 
@@ -6221,8 +6449,7 @@ function renderComboBoxShell(select) {
         ${icon("chevronDown")}
       </button>
     </div>
-    <div class="combobox__menu" id="${listId}" popover="manual" role="listbox" data-combobox-menu>
-      ${renderComboBoxOptions(select)}
+    <div class="combobox__menu" id="${listId}" popover="manual" role="listbox" data-combobox-menu data-combobox-populated="false">
       <div class="combobox__empty" data-combobox-empty hidden>一致する候補がありません</div>
     </div>
   `;
@@ -6269,11 +6496,16 @@ function syncComboBoxFromSelect(combo) {
     return;
   }
   input.value = comboBoxSelectedLabel(select);
+  const menu = combo.querySelector("[data-combobox-menu]");
+  if (menu instanceof HTMLElement && menu.dataset.comboboxPopulated === "false") {
+    return;
+  }
+  const selectedValues = new Set(Array.from(select.selectedOptions, (option) => option.value));
   combo.querySelectorAll("[data-combobox-option]").forEach((optionButton) => {
     if (!(optionButton instanceof HTMLButtonElement)) {
       return;
     }
-    const selected = Array.from(select.selectedOptions).some((option) => option.value === optionButton.dataset.value);
+    const selected = selectedValues.has(optionButton.dataset.value);
     optionButton.classList.toggle("combobox__option--selected", selected);
     optionButton.setAttribute("aria-selected", selected ? "true" : "false");
     const check = optionButton.querySelector(".combobox__check");
@@ -6306,8 +6538,14 @@ function openComboBox(combo) {
   closeAllComboBoxes(combo);
   combo.classList.add("combobox--open");
   const menu = combo.querySelector("[data-combobox-menu]");
-  if (menu instanceof HTMLElement && typeof menu.showPopover === "function" && !menu.matches(":popover-open")) {
-    menu.showPopover();
+  if (menu instanceof HTMLElement) {
+    if (menu.dataset.comboboxPopulated === "false") {
+      menu.innerHTML = `${renderComboBoxOptions(select)}<div class="combobox__empty" data-combobox-empty hidden>一致する候補がありません</div>`;
+      menu.dataset.comboboxPopulated = "true";
+    }
+    if (typeof menu.showPopover === "function" && !menu.matches(":popover-open")) {
+      menu.showPopover();
+    }
   }
   const input = combo.querySelector("[data-combobox-input]");
   if (input instanceof HTMLInputElement) {
@@ -6847,7 +7085,7 @@ function renderGuestConnectionBadge() {
     return `
       <div class="guest-connection guest-connection--${tone}" role="status">
         <span class="guest-connection__signal" aria-hidden="true">●</span>
-        <span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(detail)}</small></span>
+        <span><strong>${escapeHtml(title)}</strong><small data-guard-public-detail>${escapeHtml(detail)}</small></span>
         ${status.loading ? "" : `<button type="button" data-action="refresh-guard-status">${icon("refresh")}<span>再確認</span></button>`}
       </div>
     `;
@@ -7978,10 +8216,13 @@ async function loadGuardPublicStatus(options = {}) {
   }
   const requestId = state.requestIds.guardPublicStatus + 1;
   state.requestIds.guardPublicStatus = requestId;
+  const previousPublicStatus = state.guard.publicStatus;
+  const wasLoading = Boolean(previousPublicStatus?.loading);
+  const previousPublicSignature = `${wasLoading}|${Boolean(previousPublicStatus?.online)}|${String(previousPublicStatus?.error ?? "")}`;
   state.guard.publicStatus = {
-    ...state.guard.publicStatus,
-    loading: true,
-    error: null,
+    ...previousPublicStatus,
+    loading: options.silent ? wasLoading : true,
+    error: options.silent ? previousPublicStatus?.error ?? null : null,
   };
   if (!options.silent && options.renderAfter !== false) {
     render();
@@ -8022,7 +8263,17 @@ async function loadGuardPublicStatus(options = {}) {
     return false;
   } finally {
     if (requestId === state.requestIds.guardPublicStatus && options.renderAfter !== false) {
-      render();
+      const nextStatus = state.guard.publicStatus;
+      const nextSignature = `${Boolean(nextStatus?.loading)}|${Boolean(nextStatus?.online)}|${String(nextStatus?.error ?? "")}`;
+      const badgeShowsChecking = Boolean(root.querySelector(".guest-connection--checking"));
+      if (!options.silent || wasLoading || badgeShowsChecking || nextSignature !== previousPublicSignature) {
+        render();
+      } else if (nextStatus?.online) {
+        const detailEl = root.querySelector("[data-guard-public-detail]");
+        if (detailEl) {
+          detailEl.textContent = `最終確認 ${formatTimeOnly(nextStatus.checkedAt)}`;
+        }
+      }
     }
   }
 }
@@ -8067,7 +8318,7 @@ async function loadGuardStatus(options = {}) {
       state.activeProduct === "guard" &&
       !document.hidden
     ) {
-      render();
+      render({ background: true });
     }
     if (recovering) {
       void retryGuardConnection({ manual: false });
@@ -8095,7 +8346,7 @@ async function loadGuardStatus(options = {}) {
         stale: true,
       };
       if (options.renderAfter !== false && state.activeProduct === "guard" && !document.hidden) {
-        render();
+        render({ background: true });
       }
       scheduleGuardReconnect();
     }
@@ -8143,6 +8394,11 @@ async function guardFetchJson(url, options = {}, behavior = {}) {
   const sentCurrentAuthToken = Boolean(
     trustedGuardUrl && token && headers.get("Authorization") === `Bearer ${token}`,
   );
+  const httpMethod = requestMethod(options);
+  const defaultTimeoutMs =
+    httpMethod === "GET" || httpMethod === "HEAD"
+      ? SERVICE_STATUS_TIMEOUT_MS
+      : GUARD_MUTATION_TIMEOUT_MS;
   let response;
   try {
     response = await fetchWithResilience(url, {
@@ -8150,7 +8406,7 @@ async function guardFetchJson(url, options = {}, behavior = {}) {
       headers,
       cache: "no-store",
     }, {
-      timeoutMs: behavior.timeoutMs ?? SERVICE_STATUS_TIMEOUT_MS,
+      timeoutMs: behavior.timeoutMs ?? defaultTimeoutMs,
       readRetries: behavior.operationPoll ? false : undefined,
     });
   } catch (error) {
@@ -8187,7 +8443,7 @@ async function guardFetchJson(url, options = {}, behavior = {}) {
     !behavior.operationPoll &&
       sentCurrentAuthToken &&
       trustedGuardUrl &&
-      !["GET", "HEAD"].includes(requestMethod(options)),
+      !["GET", "HEAD"].includes(httpMethod),
   );
   if (!authenticatedMutation) {
     return payload;
@@ -8247,7 +8503,7 @@ function guardOperationPollUrl(payload, operationId) {
 function guardOperationPollDelay(attempt) {
   return Math.min(
     GUARD_OPERATION_POLL_MAX_MS,
-    GUARD_OPERATION_POLL_INITIAL_MS + Math.max(0, attempt) * 50,
+    GUARD_OPERATION_POLL_INITIAL_MS + Math.max(0, attempt) * 150,
   );
 }
 
@@ -14756,7 +15012,7 @@ function renderPlaylistTrack(track, options = {}) {
           <span class="playlist-record__label">
             ${
               track.thumbnail
-                ? `<img class="playlist-record__image" src="${escapeAttribute(track.thumbnail)}" alt="" />`
+                ? `<img class="playlist-record__image" src="${escapeAttribute(track.thumbnail)}" alt="" loading="lazy" decoding="async" />`
                 : icon(track.source_type === "upload" ? "music" : "play")
             }
           </span>
@@ -14830,6 +15086,7 @@ function handlePlaylistAudioEvent(event) {
   }
   if (event.type === "pause" || event.type === "ended") {
     stopPlaylistProgressLoopIfIdle();
+    scheduleDeferredAudioRenderFlush();
   }
 }
 
@@ -14858,11 +15115,14 @@ function togglePlaylistTrackPlayback(trackId, options = {}) {
     return;
   }
   ensurePlaylistAudioSource(audio);
+  if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+    if (audio.dataset.previewSrc) {
+      audio.src = audio.dataset.previewSrc;
+    }
+    audio.load();
+  }
   if (audio.ended) {
     audio.currentTime = 0;
-  }
-  if (audio.readyState === 0) {
-    audio.load();
   }
   if (player) {
     syncPlaylistPlayerState(player, audio, true);
@@ -14987,16 +15247,31 @@ function syncPlaylistPlayer(player, audio, displayCurrentTime = null) {
   const durationLabel = player.querySelector("[data-player-duration]");
   const seek = player.querySelector("[data-playlist-seek]");
 
-  player.style.setProperty("--progress", progress);
+  if (player.dataset.lastProgress !== progress) {
+    player.dataset.lastProgress = progress;
+    player.style.setProperty("--progress", progress);
+  }
   if (current) {
-    current.textContent = formatPlaybackTime(currentTime);
+    const formattedCurrent = formatPlaybackTime(currentTime);
+    if (current.textContent !== formattedCurrent) {
+      current.textContent = formattedCurrent;
+    }
   }
   if (durationLabel) {
-    durationLabel.textContent = formatPlaybackTime(duration);
+    const formattedDuration = formatPlaybackTime(duration);
+    if (durationLabel.textContent !== formattedDuration) {
+      durationLabel.textContent = formattedDuration;
+    }
   }
   if (seek instanceof HTMLInputElement) {
-    seek.value = String(Math.round(progressRatio * 1000));
-    seek.disabled = duration <= 0;
+    const nextSeekValue = String(Math.round(progressRatio * 1000));
+    if (seek.value !== nextSeekValue) {
+      seek.value = nextSeekValue;
+    }
+    const nextDisabled = duration <= 0;
+    if (seek.disabled !== nextDisabled) {
+      seek.disabled = nextDisabled;
+    }
   }
 }
 
@@ -15009,9 +15284,13 @@ function syncPlaylistPlayerState(player, audio, forcePlaying = null) {
     row.classList.toggle("playlist-track-row--playing", isPlaying);
   }
   if (toggle instanceof HTMLButtonElement) {
-    const trackTitle = player.dataset.trackTitle;
-    toggle.setAttribute("aria-label", trackTitle ? `${trackTitle}を${isPlaying ? "一時停止" : "再生"}` : isPlaying ? "一時停止" : "再生");
-    toggle.innerHTML = icon(isPlaying ? "pause" : "play");
+    const nextState = isPlaying ? "pause" : "play";
+    if (toggle.dataset.iconState !== nextState) {
+      toggle.dataset.iconState = nextState;
+      const trackTitle = player.dataset.trackTitle;
+      toggle.setAttribute("aria-label", trackTitle ? `${trackTitle}を${isPlaying ? "一時停止" : "再生"}` : isPlaying ? "一時停止" : "再生");
+      toggle.innerHTML = icon(nextState);
+    }
   }
 }
 
@@ -15038,17 +15317,13 @@ function startPlaylistProgressLoop() {
   const tick = () => {
     let hasPlayingAudio = false;
     root.querySelectorAll("[data-track-audio]").forEach((audio) => {
-      if (!(audio instanceof HTMLAudioElement)) {
+      if (!(audio instanceof HTMLAudioElement) || audio.paused || audio.ended) {
         return;
       }
+      hasPlayingAudio = true;
       const player = audio.closest("[data-playlist-player]");
-      if (!player) {
-        return;
-      }
-      syncPlaylistPlayer(player, audio);
-      syncPlaylistPlayerState(player, audio);
-      if (!audio.paused && !audio.ended) {
-        hasPlayingAudio = true;
+      if (player) {
+        syncPlaylistPlayer(player, audio);
       }
     });
     playlistAnimationFrameId = hasPlayingAudio ? window.requestAnimationFrame(tick) : null;
@@ -16281,7 +16556,9 @@ function renderHostAdminPanel() {
   const status = state.hostStatus;
   const bot = status?.bot_status ?? null;
   const activeTab = normalizedHostAdminTab();
-  const autoRefreshLabel = `自動更新 ${Math.round(HOST_REFRESH_INTERVAL_MS / 1000)}秒`;
+  const autoRefreshLabel = activeTab === "playlists"
+    ? "手動更新"
+    : `自動更新 ${Math.round(HOST_REFRESH_INTERVAL_MS / 1000)}秒`;
   const refreshBusy = state.hostLoading || state.adminPlaylistsLoading;
   return `
     <section class="settings-panel host-admin" aria-label="BOT管理者用ページ">
@@ -16758,12 +17035,12 @@ function renderAdminPlaylistUser(playlist) {
   const displayName = playlist.username || `User ${playlist.user_id}`;
   const trackLabel = `${tracks.length}曲`;
   return `
-    <details class="host-playlist-user" ${tracks.length ? "open" : ""}>
+    <details class="host-playlist-user" data-fold-key="host-playlist-${escapeAttribute(playlist.user_id)}" ${tracks.length ? "open" : ""}>
       <summary class="host-playlist-user__summary">
         <div class="host-playlist-user__identity">
           ${
             playlist.avatar_url
-              ? `<img class="host-playlist-user__avatar" src="${escapeAttribute(playlist.avatar_url)}" alt="" />`
+              ? `<img class="host-playlist-user__avatar" src="${escapeAttribute(playlist.avatar_url)}" alt="" loading="lazy" decoding="async" />`
               : `<span class="host-playlist-user__avatar host-playlist-user__avatar--fallback">${icon("user")}</span>`
           }
           <div class="host-playlist-user__meta">
@@ -17584,7 +17861,7 @@ function handleDragOver(event) {
   event.preventDefault();
   if (!state.playlistDragActive) {
     state.playlistDragActive = true;
-    render();
+    target.classList.add("playlist-drop-zone--active");
   }
 }
 
@@ -17598,7 +17875,7 @@ function handleDragLeave(event) {
     return;
   }
   state.playlistDragActive = false;
-  render();
+  target.classList.remove("playlist-drop-zone--active");
 }
 
 function handleDrop(event) {
@@ -19433,4 +19710,112 @@ function handleDirtyStateUpdated(view) {
   if (dockNeedsSync) {
     syncFloatingBottomDockDom();
   }
+}
+
+function readOneGuildCache(guildId) {
+  if (!guildId) {
+    return null;
+  }
+  return oneGuildDataCache.get(String(guildId)) ?? null;
+}
+
+function writeOneGuildCache(guildId, patch) {
+  const key = String(guildId ?? "");
+  if (!key || !patch || typeof patch !== "object") {
+    return;
+  }
+  const now = Date.now();
+  const previous = oneGuildDataCache.get(key) ?? {};
+  const next = {
+    ...previous,
+    ...patch,
+  };
+  if ("ttsOptions" in patch) {
+    next.ttsOptionsFetchedAt = now;
+  }
+  if ("settings" in patch) {
+    next.settingsFetchedAt = now;
+  }
+  if ("featureSettings" in patch) {
+    next.featureSettingsFetchedAt = now;
+  }
+  oneGuildDataCache.set(key, next);
+  if (oneGuildDataCache.size > 20) {
+    const oldestKey = oneGuildDataCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      oneGuildDataCache.delete(oldestKey);
+    }
+  }
+}
+
+function handlePlaylistWarmPointer(event) {
+  const target = event.target instanceof Element ? event.target.closest("[data-playlist-player]") : null;
+  if (!target) {
+    return;
+  }
+  const audio = target.querySelector("[data-track-audio]");
+  if (!(audio instanceof HTMLAudioElement) || audio.getAttribute("src") || !audio.dataset.previewSrc) {
+    return;
+  }
+  const trackId = audio.dataset.trackId;
+  if (trackId && ownPlaylistPreviewTokensStale(trackId)) {
+    return;
+  }
+  audio.preload = "metadata";
+  ensurePlaylistAudioSource(audio);
+}
+
+function invalidateOneGuildFeatureCache(guildId) {
+  const key = String(guildId ?? "");
+  if (!key) {
+    return;
+  }
+  const previous = oneGuildDataCache.get(key);
+  if (!previous) {
+    return;
+  }
+  const next = { ...previous };
+  delete next.featureSettings;
+  delete next.featureSettingsFetchedAt;
+  oneGuildDataCache.set(key, next);
+}
+
+function getOneGuildMutationSeq(guildId, kind) {
+  const key = `${String(guildId ?? "")}:${String(kind ?? "")}`;
+  return oneGuildMutationSeq.get(key) ?? 0;
+}
+
+function bumpOneGuildMutationSeq(guildId, kind) {
+  const key = `${String(guildId ?? "")}:${String(kind ?? "")}`;
+  const next = (oneGuildMutationSeq.get(key) ?? 0) + 1;
+  oneGuildMutationSeq.set(key, next);
+  return next;
+}
+
+function hasPlayingPlaylistAudio() {
+  return Array.from(root.querySelectorAll("[data-track-audio]")).some(
+    (audio) => audio instanceof HTMLAudioElement && !audio.paused && !audio.ended,
+  );
+}
+
+function clearDeferredAudioRenderFlushTimer() {
+  if (deferredAudioRenderFlushTimerId == null) {
+    return;
+  }
+  window.clearTimeout(deferredAudioRenderFlushTimerId);
+  deferredAudioRenderFlushTimerId = null;
+}
+
+function scheduleDeferredAudioRenderFlush(delayMs = 120) {
+  if (!renderDeferredForAudio) {
+    return;
+  }
+  clearDeferredAudioRenderFlushTimer();
+  deferredAudioRenderFlushTimerId = window.setTimeout(() => {
+    deferredAudioRenderFlushTimerId = null;
+    if (!renderDeferredForAudio || hasPlayingPlaylistAudio()) {
+      return;
+    }
+    render({ background: true });
+  }, delayMs);
 }
