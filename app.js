@@ -1206,6 +1206,11 @@ let guildOptionsRenderPending = false;
 let guardDataLoadPromise = null;
 let guardDataRetryTimerId = null;
 let productTransitionTimerId = null;
+const STATUS_TOAST_AUTO_DISMISS_MS = 4500;
+let statusToastAutoDismissTimerId = null;
+let lastAutoDismissToastSignature = "";
+let renderedToastSignatures = new Set();
+let renderedUnsavedBarVisible = false;
 const dashboardAccessRequests = new Map();
 const dashboardAccessLoggedInMemory = new Set();
 let turnstileScriptPromise = null;
@@ -1523,6 +1528,9 @@ async function activateProductPage(productId, options = {}) {
   }
   const previousProduct = state.activeProduct;
   state.activeProduct = nextProduct;
+  if (typeof clearTransientNotices === "function") {
+    clearTransientNotices({ preserveOperationNotice: Boolean(options.preserveNotice) });
+  }
   // 別製品向けに走っていた一覧の再確認結果や保留表示は持ち越さない。
   cancelGuildListRefresh();
   clearGuildListProductState();
@@ -4830,6 +4838,9 @@ function updateDirtyState(view) {
       JSON.stringify(comparableSettings(state.settings)) !==
       JSON.stringify(comparableSettings(state.savedSettings));
   }
+  if (typeof handleDirtyStateUpdated === "function") {
+    handleDirtyStateUpdated(view);
+  }
   syncDirtyControls();
 }
 
@@ -6039,9 +6050,11 @@ function render(options = {}) {
       shellClasses.push("app-shell--product-transition");
     }
   }
-  if (hasPendingNavigation() && hasUnsavedChanges()) {
+  const unsavedBarVisible = !statusOnly && hasPendingNavigation() && hasUnsavedChanges();
+  if (unsavedBarVisible) {
     shellClasses.push("app-shell--with-unsaved-bar");
   }
+  const activeToasts = statusOnly ? [] : collectStatusToasts();
   const openFoldKeys = new Set(
     [...root.querySelectorAll("details[data-fold-key][open]")].map((el) => el.dataset.foldKey),
   );
@@ -6053,8 +6066,7 @@ function render(options = {}) {
         ${renderConnectionLoadingLayer(existingConnectionOpacity)}
       </main>
       ${statusOnly ? "" : renderSupportInquiryDialog()}
-      ${statusOnly ? "" : renderStatusToasts()}
-      ${statusOnly ? "" : renderUnsavedChangesPrompt()}
+      ${statusOnly ? "" : renderFloatingBottomDock(activeToasts, unsavedBarVisible)}
       ${renderMobileTabbar()}
     </div>
   `;
@@ -6082,6 +6094,9 @@ function render(options = {}) {
     if (!state.user) {
       syncTurnstileWidget();
     }
+  }
+  if (typeof syncStatusToastLifecycle === "function") {
+    syncStatusToastLifecycle(activeToasts, unsavedBarVisible);
   }
 }
 
@@ -6675,7 +6690,7 @@ function renderAccountMenu() {
     ? `<img src="${escapeAttribute(user.avatar_url)}" alt="" />`
     : icon("user");
   return `
-    <details class="account-menu" data-account-menu>
+    <details class="account-menu" data-account-menu data-fold-key="account-menu">
       <summary aria-label="${escapeAttribute(`${user.username ?? "アカウント"}のメニュー`)}">
         <span class="account-menu__avatar" aria-hidden="true">${avatar}</span>
         <span class="account-menu__name">${escapeHtml(user.username ?? "")}</span>
@@ -7656,7 +7671,7 @@ function alignGuardFeatureGuild(guildId) {
   ) {
     return;
   }
-  applyGuardSettingsForGuild(targetGuildId);
+  applyGuardSettingsForGuild(targetGuildId, { preserveNotice: true });
   void ensureDashboardAccessLogged("guard", targetGuildId);
 }
 
@@ -9794,7 +9809,10 @@ function syncGuardAuditGuildId(preferredGuildId = state.guard.auditGuildId) {
   return state.guard.auditGuildId;
 }
 
-function applyGuardSettingsForGuild(guildId) {
+function applyGuardSettingsForGuild(guildId, options = {}) {
+  if (typeof clearTransientNotices === "function") {
+    clearTransientNotices({ preserveOperationNotice: Boolean(options.preserveNotice) });
+  }
   state.guard.auditGuildId = String(guildId ?? "");
   applyGuardVerificationSettingsForGuild(guildId);
   applyGuardBotCheckSettingsForGuild(guildId);
@@ -9937,8 +9955,6 @@ function renderGuardInvitation() {
         ${icon("shield")}<span>有効にすると、新しく作成されたサーバー招待リンクを検知してすぐに無効化します。既存のリンクは変更しません。</span>
       </div>
       ${selectedGuild ? `<p class="guard-inline-hint">対象サーバー: <strong>${escapeHtml(selectedGuild.name)}</strong></p>` : `<p class="guard-inline-hint">サーバー一覧から設定対象を選択してください。</p>`}
-      ${state.guard.invitationError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.invitationError)}</span></p>` : ""}
-      ${state.guard.invitationMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.invitationMessage)}</span></p>` : ""}
       <form class="settings-grid guard-verification-form" data-guard-invitation-form>
         <div class="field guard-selected-server">
           <span>選択中のサーバー</span>
@@ -9978,8 +9994,6 @@ function renderGuardBotCheck() {
         ${icon("shield")}<span>有効にすると、新しく参加したBOTを専用ロールで隔離し、指定人数のサーバー管理者がDMの同意ボタンを押すまでチャンネルを見られないようにします。アプリコマンドの利用権限はDiscordのサーバー連携設定で別途管理されます。</span>
       </div>
       ${selectedGuild ? `<p class="guard-inline-hint">対象サーバー: <strong>${escapeHtml(selectedGuild.name)}</strong></p>` : `<p class="guard-inline-hint">サーバー一覧から設定対象を選択してください。</p>`}
-      ${state.guard.botCheckError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.botCheckError)}</span></p>` : ""}
-      ${state.guard.botCheckMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.botCheckMessage)}</span></p>` : ""}
       <form class="settings-grid guard-verification-form" data-guard-bot-check-form>
         <div class="field guard-selected-server">
           <span>選択中のサーバー</span>
@@ -10100,8 +10114,6 @@ function renderGuardSecurity() {
       <div class="status-banner guard-privacy-note">
         ${icon("shield")}<span>日常の会話に支障を出さない設計です。まずは下のプリセットを1クリックして反映し、不安な場合は「24時間お試しモード（警告のみ）」を有効にして保存してください。Discord側の <code>/setup</code> や <code>/lockdown</code> ともリアルタイムで連動します。</span>
       </div>
-      ${state.guard.securityError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.securityError)}</span></p>` : ""}
-      ${state.guard.securityMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.securityMessage)}</span></p>` : ""}
       <form class="guard-moderation-form guard-security-form" data-guard-security-form>
         <div class="guard-moderation-foundation-grid">
           <article class="feature-card guard-moderation-card guard-security-quick-card">
@@ -10726,8 +10738,6 @@ function renderGuardVerification() {
       <div class="status-banner guard-privacy-note">
         ${icon("shield")}<span>認証ボタン、ログチャンネル、付与ロール、重複検知時の処置を設定します。同じブラウザーの保存情報を共有すると、別の人のアカウントも一致する場合があります。保存情報を消した場合や別のブラウザーでは検知できません。</span>
       </div>
-      ${state.guard.verificationError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.verificationError)}</span></p>` : ""}
-      ${state.guard.verificationMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.verificationMessage)}</span></p>` : ""}
       <form class="settings-grid guard-verification-form" data-guard-verification-form>
         <div class="field guard-selected-server">
           <span>選択中のサーバー</span>
@@ -10784,8 +10794,6 @@ function renderGuardModeration() {
         ${icon("shield")}<span>はじめて設定する場合は、必要な検知を有効にして「ゆるめ」から試し、処罰内容を確認して保存してください。検知条件が書かれたカード自体を押すとペースを選べます。</span>
       </div>
       ${state.guard.moderationCatalog.member_actions_enabled ? "" : `<div class="status-banner guard-privacy-note">${icon("lock")}<span>安全設定により、連投メンション以外の自動キック／BANは無効です。連投メンション検知は、この画面で選択した処罰を実行します。</span></div>`}
-      ${state.guard.moderationError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.moderationError)}</span></p>` : ""}
-      ${state.guard.moderationMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.moderationMessage)}</span></p>` : ""}
       <form class="guard-moderation-form" data-guard-moderation-form>
         <div class="field guard-selected-server">
           <span>選択中のサーバー</span>
@@ -11029,9 +11037,7 @@ function renderGuardRisk() {
         ${icon("shield")}<span>アカウント年齢、アイコン・表示名、ユーザー名の生成パターン、招待リンクの参加増加、招待元、Guardが観測した他サーバーの処分歴を組み合わせて0〜100%で判定します。DiscordのBot APIから取得できない自己紹介は判定対象外で、未観測の情報は推測しません。</span>
       </div>
       ${state.guard.riskMemberActionsEnabled ? "" : `<div class="status-banner guard-privacy-note">${icon("lock")}<span>安全設定により、アカウント年齢などの危険度推測だけでユーザーをキック／BANする処置は無効です。管理者通知とログで確認してください。</span></div>`}
-      ${selectedGuild ? `<p class="guard-inline-hint">対象サーバー: <strong>${escapeHtml(selectedGuild.name)}</strong></p>` : `<p class="guard-inline-hint">設定するサーバーを左側から選択してください。</p>`}
-      ${state.guard.riskError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.riskError)}</span></p>` : ""}
-      ${state.guard.riskMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.riskMessage)}</span></p>` : ""}
+      ${selectedGuild ? `<p class="guard-inline-hint">対象サーバー: <strong>${escapeHtml(selectedGuild.name)}</strong></p>` : `<p class="guard-inline-hint">サーバー一覧から設定対象を選択してください。</p>`}
       <form class="guard-moderation-form" data-guard-risk-form>
         <label class="toggle-row guard-verification-toggle">
           <input type="checkbox" data-guard-risk-field="enabled" ${enabled ? "checked" : ""} />
@@ -11080,8 +11086,6 @@ function renderGuardLogging() {
       <div class="status-banner guard-privacy-note">
         ${icon("activity")}<span>参加、BAN、招待、ロール、チャンネル、VC入退室・移動・状態変更、メッセージなどのログ送信先をイベントごとに設定します。</span>
       </div>
-      ${state.guard.loggingError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.loggingError)}</span></p>` : ""}
-      ${state.guard.loggingMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.loggingMessage)}</span></p>` : ""}
       <form class="guard-moderation-form guard-logging-form" data-guard-logging-form>
         <div class="field guard-selected-server">
           <span>選択中のサーバー</span>
@@ -11758,24 +11762,26 @@ function applyGuardSecurityPreset(preset) {
   if (!presetMeta) return;
   state.guard.securityForm = buildGuardSecurityPresetForm(current.guild_id, presetMeta.id, current);
   state.guard.securityError = null;
-  state.guard.securityMessage = `「${presetMeta.label}」プリセットを反映しました。「変更を保存」を押すと適用されます。`;
   updateDirtyState("guardSecurity");
+  state.guard.securityMessage = `「${presetMeta.label}」プリセットを反映しました。「変更を保存」を押すと適用されます。`;
   render();
 }
 
 function toggleGuardSecurityDryRun() {
   if (state.guard.securitySaving) return;
   const form = cloneState(normalizeGuardSecurityForm(state.guard.securityForm));
-  if (isGuardSecurityDryRunActive(form)) {
+  const wasActive = isGuardSecurityDryRunActive(form);
+  if (wasActive) {
     form.dry_run_until = null;
-    state.guard.securityMessage = "24時間お試しモードをOFFにしました。「変更を保存」を押すと本番運用へ切り替わります。";
   } else {
     form.dry_run_until = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-    state.guard.securityMessage = "24時間お試しモード（警告ログのみ・実処置なし）をONにしました。「変更を保存」を押すと適用されます。";
   }
   state.guard.securityForm = normalizeGuardSecurityForm(form);
   state.guard.securityError = null;
   updateDirtyState("guardSecurity");
+  state.guard.securityMessage = wasActive
+    ? "24時間お試しモードをOFFにしました。「変更を保存」を押すと本番運用へ切り替わります。"
+    : "24時間お試しモード（警告ログのみ・実処置なし）をONにしました。「変更を保存」を押すと適用されます。";
   render();
 }
 
@@ -11868,8 +11874,8 @@ function applyGuardModerationRecommendedPreset() {
   });
   state.guard.moderationForm = form;
   state.guard.moderationError = null;
-  state.guard.moderationMessage = "おすすめ保護（スパム・連投・リンクなど8項目／標準・メッセージ削除）を反映しました。「変更を保存」を押すと適用されます。";
   updateDirtyState("guardModeration");
+  state.guard.moderationMessage = "おすすめ保護（スパム・連投・リンクなど8項目／標準・メッセージ削除）を反映しました。「変更を保存」を押すと適用されます。";
   render();
 }
 
@@ -16581,8 +16587,6 @@ function renderGuardHostAdminPanel() {
         </div>
       </div>
       ${renderGuardApiNotice()}
-      ${state.guard.adminError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.guard.adminError)}</span></p>` : ""}
-      ${state.guard.adminMessage ? `<p class="status-banner status-banner--success">${icon("success")}<span>${escapeHtml(state.guard.adminMessage)}</span></p>` : ""}
       ${renderGuardAdminTabs(activeTab, status)}
       <div class="host-admin__tab-panel" role="tabpanel" id="guard-admin-panel-${escapeAttribute(activeTab)}" aria-labelledby="guard-admin-tab-${escapeAttribute(activeTab)}">
         ${activeTab === "registry" ? renderGuardAbuseAdminPanel() : renderGuardAdminBotTab(status, user)}
@@ -16744,7 +16748,6 @@ function renderAdminPlaylistsPanel() {
           ${escapeHtml(`${playlists.length}人 / ${totalTracks}曲`)}
         </span>
       </div>
-      ${state.adminPlaylistsError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.adminPlaylistsError)}</span></p>` : ""}
       ${body}
     </section>
   `;
@@ -17017,28 +17020,60 @@ function pendingApiSaveRetryAction(message) {
   return null;
 }
 
-function renderStatusBanner(tone, message, title = "") {
-  const iconName = tone === "error" ? "error" : tone === "success" ? "success" : "info";
-  const fallbackTitle = tone === "error" ? "⚠️ 操作を完了できませんでした" : tone === "success" ? "✅ 完了しました" : "⏳ 処理しています";
-  const connectionRetry = tone === "error" && /エラーコード:|Request ID:/.test(String(message));
+function renderStatusBanner(tone, message, title = "", options = {}) {
+  const normalizedTone = ["error", "warning", "success", "info"].includes(tone) ? tone : "info";
+  const iconName =
+    normalizedTone === "error"
+      ? "error"
+      : normalizedTone === "warning"
+        ? "alert"
+        : normalizedTone === "success"
+          ? "success"
+          : "info";
+  const fallbackTitle =
+    normalizedTone === "error"
+      ? "⚠️ 操作を完了できませんでした"
+      : normalizedTone === "warning"
+        ? "⚠️ 一部の処理を確認してください"
+        : normalizedTone === "success"
+          ? "✅ 完了しました"
+          : "⏳ 処理しています";
+  const connectionRetry = normalizedTone === "error" && /エラーコード:|Request ID:/.test(String(message));
   const saveRetryAction = state.message === message ? pendingApiSaveRetryAction(message) : null;
+  const dismissKey = typeof options?.dismissKey === "string" ? options.dismissKey : "";
+  const announce = options?.announce !== false;
+  const roleAttr = announce
+    ? ` role="${normalizedTone === "error" || normalizedTone === "warning" ? "alert" : "status"}"`
+    : "";
+  const classes = [
+    "status-banner",
+    `status-banner--${normalizedTone}`,
+    dismissKey ? "status-banner--dismissible" : "",
+  ].filter(Boolean).join(" ");
   return `
-    <article class="status-banner status-banner--${tone}" role="${tone === "error" ? "alert" : "status"}">
+    <article class="${classes}"${roleAttr}>
       <span class="status-banner__icon">${icon(iconName)}</span>
       <span class="status-banner__copy"><strong>${escapeHtml(title || fallbackTitle)}</strong><span>${escapeHtml(message)}</span></span>
+      ${dismissKey ? `<button class="status-banner__close" type="button" data-action="dismiss-status-toast" data-toast-key="${escapeAttribute(dismissKey)}" title="通知を閉じる" aria-label="通知を閉じる">${icon("close")}</button>` : ""}
       ${connectionRetry ? `<button class="status-banner__retry" type="button" data-action="retry-api-connection">${icon("refresh")}<span>${saveRetryAction ? "保存を再試行" : "接続を再確認"}</span></button>` : ""}
     </article>
   `;
 }
 
-function renderStatusToasts() {
-  const toasts = collectStatusToasts();
+function renderStatusToasts(toasts = collectStatusToasts()) {
   if (!toasts.length) {
     return "";
   }
+  const hasNewToast = toasts.some((toast) => !renderedToastSignatures.has(statusToastSignature(toast)));
   return `
-    <div class="status-toast-region" aria-live="polite" aria-label="ステータス通知">
-      ${toasts.map((toast) => renderStatusBanner(toast.tone, toast.message, toast.title)).join("")}
+    <div class="status-toast-region"${hasNewToast ? ' aria-live="polite"' : ""} aria-label="ステータス通知">
+      ${toasts.map((toast) => {
+        const isNew = !renderedToastSignatures.has(statusToastSignature(toast));
+        return renderStatusBanner(toast.tone, toast.message, toast.title, {
+          dismissKey: toast.dismissible === false ? "" : toast.key,
+          announce: isNew,
+        });
+      }).join("")}
     </div>
   `;
 }
@@ -17046,81 +17081,91 @@ function renderStatusToasts() {
 function collectStatusToasts() {
   const toasts = [];
   if (state.operationNotice) {
-    toasts.push(state.operationNotice);
+    toasts.push({
+      ...state.operationNotice,
+      key: "operationNotice",
+      dismissible: true,
+      autoDismiss: state.operationNotice.tone === "success",
+    });
   }
   if (state.saving) {
-    toasts.push({ tone: "info", title: "💾 設定を保存中", message: "Botへ安全に送信しています。このままお待ちください。" });
+    toasts.push({ key: "saving", tone: "info", title: "💾 設定を保存中", message: "Botへ安全に送信しています。このままお待ちください。", dismissible: false, autoDismiss: false });
   } else if (state.ticketPanelPublishing) {
-    toasts.push({ tone: "info", title: "📨 パネルを送信中", message: "Discordへの送信結果を確認しています。" });
+    toasts.push({ key: "ticketPanelPublishing", tone: "info", title: "📨 パネルを送信中", message: "Discordへの送信結果を確認しています。", dismissible: false, autoDismiss: false });
   } else if (state.rolePanelPublishing) {
-    toasts.push({ tone: "info", title: "📨 ロールパネルを送信中", message: "Discordへの送信結果を確認しています。" });
+    toasts.push({ key: "rolePanelPublishing", tone: "info", title: "📨 ロールパネルを送信中", message: "Discordへの送信結果を確認しています。", dismissible: false, autoDismiss: false });
   }
   if (state.message) {
-    toasts.push({ tone: "error", message: state.message });
+    toasts.push({ key: "message", tone: "error", message: state.message, dismissible: true, autoDismiss: false });
   }
   const view = activeSettingsView();
   if (state.activeProduct === "guard" && state.user) {
     const featureId = activeGuardFeature().id;
     const noticeByFeature = {
-      verification: [state.guard.verificationError, state.guard.verificationMessage, state.guard.verificationSaving, "認証設定"],
-      invitation: [state.guard.invitationError, state.guard.invitationMessage, state.guard.invitationSaving, "招待リンク設定"],
-      "operator-notices": [state.guard.operatorNoticesError, state.guard.operatorNoticesMessage, state.guard.operatorNoticesSaving, "運営からのお知らせ設定"],
-      moderation: [state.guard.moderationError, state.guard.moderationMessage, state.guard.moderationSaving, "荒らし対策設定"],
-      logging: [state.guard.loggingError, state.guard.loggingMessage, state.guard.loggingSaving, "ログ設定"],
-      risk: [state.guard.riskError, state.guard.riskMessage, state.guard.riskSaving, "危険度設定"],
-      admin: [state.guard.adminError, state.guard.adminMessage, Boolean(state.guard.adminInviteRunning), "管理操作"],
+      verification: [state.guard.verificationError, state.guard.verificationMessage, state.guard.verificationSaving, "認証設定", "verification"],
+      invitation: [state.guard.invitationError, state.guard.invitationMessage, state.guard.invitationSaving, "招待リンク設定", "invitation"],
+      "bot-check": [state.guard.botCheckError, state.guard.botCheckMessage, state.guard.botCheckSaving, "新規BOTの承認設定", "botCheck"],
+      security: [state.guard.securityError, state.guard.securityMessage, state.guard.securitySaving, "総合セキュリティ設定", "security"],
+      "operator-notices": [state.guard.operatorNoticesError, state.guard.operatorNoticesMessage, state.guard.operatorNoticesSaving, "運営からのお知らせ設定", "operatorNotices"],
+      moderation: [state.guard.moderationError, state.guard.moderationMessage, state.guard.moderationSaving, "荒らし対策設定", "moderation"],
+      logging: [state.guard.loggingError, state.guard.loggingMessage, state.guard.loggingSaving, "ログ設定", "logging"],
+      risk: [state.guard.riskError, state.guard.riskMessage, state.guard.riskSaving, "危険度設定", "risk"],
+      admin: [state.guard.adminError, state.guard.adminMessage, Boolean(state.guard.adminInviteRunning), "管理操作", "admin"],
     }[featureId];
     if (noticeByFeature) {
-      const [error, success, saving, label] = noticeByFeature;
+      const [error, success, saving, label, fieldPrefix] = noticeByFeature;
       if (saving) {
-        toasts.push({ tone: "info", title: `⏳ ${label}を送信中`, message: "Guardからの応答を待っています。" });
+        toasts.push({ key: `guard:${fieldPrefix}:saving`, tone: "info", title: `⏳ ${label}を送信中`, message: "Guardからの応答を待っています。", dismissible: false, autoDismiss: false });
       } else if (error) {
-        toasts.push({ tone: "error", title: `⚠️ ${label}を保存できませんでした`, message: error });
+        toasts.push({ key: `guard:${fieldPrefix}:error`, tone: "error", title: `⚠️ ${label}を保存できませんでした`, message: error, dismissible: true, autoDismiss: false });
       } else if (success) {
-        toasts.push({ tone: "success", title: `✅ ${label}を反映しました`, message: success });
+        toasts.push({ key: `guard:${fieldPrefix}:success`, tone: "success", title: `✅ ${label}を反映しました`, message: success, dismissible: true, autoDismiss: true });
       }
     }
   }
   if (view === "user") {
     if (state.playlistError) {
-      toasts.push({ tone: "error", message: state.playlistError });
+      toasts.push({ key: "playlistError", tone: "error", message: state.playlistError, dismissible: true, autoDismiss: false });
     }
     if (state.playlistMessage) {
-      toasts.push({ tone: "success", message: state.playlistMessage });
+      toasts.push({ key: "playlistMessage", tone: "success", message: state.playlistMessage, dismissible: true, autoDismiss: true });
     }
     if (state.userActivityError) {
-      toasts.push({ tone: "error", message: state.userActivityError });
+      toasts.push({ key: "userActivityError", tone: "error", message: state.userActivityError, dismissible: true, autoDismiss: false });
     }
   } else if (view === "host") {
     if (state.hostError) {
-      toasts.push({ tone: "error", message: state.hostError });
+      toasts.push({ key: "hostError", tone: "error", message: state.hostError, dismissible: true, autoDismiss: false });
     }
     if (state.adminPlaylistsError) {
-      toasts.push({ tone: "error", message: state.adminPlaylistsError });
+      toasts.push({ key: "adminPlaylistsError", tone: "error", message: state.adminPlaylistsError, dismissible: true, autoDismiss: false });
     }
     if (state.hostMessage) {
-      toasts.push({ tone: "success", message: state.hostMessage });
+      toasts.push({ key: "hostMessage", tone: "success", message: state.hostMessage, dismissible: true, autoDismiss: true });
     }
   }
   if (state.user && !state.support.open) {
     if (state.support.error) {
-      toasts.push({ tone: "error", message: state.support.error });
+      toasts.push({ key: "supportError", tone: "error", message: state.support.error, dismissible: true, autoDismiss: false });
     }
     if (state.support.success) {
-      toasts.push({ tone: "success", message: state.support.success });
+      toasts.push({ key: "supportSuccess", tone: "success", message: state.support.success, dismissible: true, autoDismiss: true });
     }
   }
 
   return toasts;
 }
 
-function renderUnsavedChangesPrompt() {
-  if (!hasPendingNavigation() || !hasUnsavedChanges()) {
+function renderUnsavedChangesPrompt(visible = hasPendingNavigation() && hasUnsavedChanges()) {
+  if (!visible) {
     return "";
   }
   const saving = state.saving || state.guard.verificationSaving || state.guard.invitationSaving || state.guard.operatorNoticesSaving || state.guard.moderationSaving || state.guard.loggingSaving || state.guard.riskSaving || state.guard.botCheckSaving || state.guard.securitySaving;
+  const announceAttr = renderedUnsavedBarVisible
+    ? 'role="region" aria-label="未保存の変更の確認"'
+    : 'role="alert" aria-live="assertive"';
   return `
-    <div class="unsaved-bar" role="alert" aria-live="assertive">
+    <div class="unsaved-bar" ${announceAttr}>
       <div class="unsaved-bar__message">
         ${icon("alert")}<span>保存していない変更があります。保存するか、破棄してから移動してください。</span>
       </div>
@@ -17183,27 +17228,34 @@ function clearPendingNavigation() {
   state.guard.pendingGuildId = null;
 }
 
-async function completePendingNavigation(pending) {
+async function completePendingNavigation(pending, options = {}) {
+  const preserveNotice = Boolean(options?.preserveNotice);
   clearPendingNavigation();
   if (!pending) {
     render();
     return;
   }
   if (pending.type === "product") {
-    await activateProductPage(pending.productId, { pageId: pending.pageId });
+    await activateProductPage(pending.productId, { pageId: pending.pageId, preserveNotice });
     return;
   }
   if (pending.type === "page") {
+    if (typeof clearTransientNotices === "function") {
+      clearTransientNotices({ preserveOperationNotice: preserveNotice });
+    }
     state.activePage = pending.pageId;
     render();
     loadActivePageData();
     return;
   }
   if (pending.type === "one-guild") {
-    activateOneGuild(pending.guildId);
+    activateOneGuild(pending.guildId, { preserveNotice });
     return;
   }
   if (pending.type === "guard-feature") {
+    if (typeof clearTransientNotices === "function") {
+      clearTransientNotices({ preserveOperationNotice: preserveNotice });
+    }
     state.guard.activeFeature = pending.featureId;
     alignGuardFeatureGuild(pending.guildId);
     render();
@@ -17211,7 +17263,7 @@ async function completePendingNavigation(pending) {
     return;
   }
   if (pending.type === "guard-guild") {
-    applyGuardSettingsForGuild(pending.guildId);
+    applyGuardSettingsForGuild(pending.guildId, { preserveNotice });
     state.guildListCollapsed = true;
     render();
     void ensureDashboardAccessLogged("guard", pending.guildId);
@@ -17236,6 +17288,9 @@ function requestPageChange(pageId) {
     render();
     return;
   }
+  if (typeof clearTransientNotices === "function") {
+    clearTransientNotices();
+  }
   state.activePage = nextPageId;
   clearPendingNavigation();
   render();
@@ -17257,10 +17312,13 @@ function requestOneGuildChange(guildId) {
   activateOneGuild(guildId);
 }
 
-function activateOneGuild(guildId) {
+function activateOneGuild(guildId, options = {}) {
   if (!state.guilds.some((guild) => guild.id === guildId && oneGuildConfigurable(guild))) {
     render();
     return;
+  }
+  if (typeof clearTransientNotices === "function") {
+    clearTransientNotices({ preserveOperationNotice: Boolean(options?.preserveNotice) });
   }
   state.selectedGuildId = guildId;
   state.guildListCollapsed = true;
@@ -17287,6 +17345,9 @@ function requestGuardFeatureChange(featureId) {
     state.guard.pendingFeatureId = featureId;
     render();
     return;
+  }
+  if (typeof clearTransientNotices === "function") {
+    clearTransientNotices();
   }
   state.guard.activeFeature = featureId;
   clearPendingNavigation();
@@ -17417,7 +17478,13 @@ async function savePendingSettings() {
   const pending = snapshotPendingNavigation();
   const saved = await saveActiveSettings();
   if (saved) {
-    await completePendingNavigation(pending);
+    if (pending && state.activeProduct === "guard" && typeof extractGuardActiveSuccessMessage === "function") {
+      const guardMessage = extractGuardActiveSuccessMessage();
+      if (guardMessage) {
+        state.operationNotice = { tone: "success", title: "✅ 保存しました", message: guardMessage };
+      }
+    }
+    await completePendingNavigation(pending, { preserveNotice: true });
   }
 }
 
@@ -17689,6 +17756,10 @@ function handleClick(event) {
       void logout();
     } else if (action === "refresh-service-status") {
       void refreshServiceStatus();
+    } else if (action === "dismiss-status-toast") {
+      if (typeof dismissStatusToast === "function") {
+        dismissStatusToast(actionEl.dataset.toastKey ?? "");
+      }
     } else if (action === "retry-api-connection") {
       if (state.activeProduct === "guard") {
         void retryGuardConnection({ manual: true });
@@ -18740,6 +18811,7 @@ function icon(name, label = "") {
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
     chevronRight: '<path d="m9 18 6-6-6-6"/>',
     chevronUp: '<path d="m18 15-6-6-6 6"/>',
+    close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     error: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
     external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z"/>',
@@ -18836,8 +18908,6 @@ function renderGuardOperatorNotices() {
         </div>
       </div>
       <p class="guard-inline-hint">対象サーバー: <strong>${escapeHtml(guild?.name ?? "未選択")}</strong></p>
-      ${state.guard.operatorNoticesError ? `<p class="status-banner status-banner--error">${escapeHtml(state.guard.operatorNoticesError)}</p>` : ""}
-      ${state.guard.operatorNoticesMessage ? `<p class="status-banner status-banner--success">${escapeHtml(state.guard.operatorNoticesMessage)}</p>` : ""}
       <form class="feature-settings" data-guard-operator-notices-form>
         ${renderOperatorNoticeFields(state.guard.operatorNoticesForm, channels, "guard", unavailable)}
       </form>
@@ -19102,4 +19172,265 @@ function renderWorkspaceMascotBubble(product, pageId) {
       <p class="mascot-helper__bubble">${escapeHtml(tip)}</p>
     </div>
   `;
+}
+
+function statusToastSignature(toast) {
+  if (!toast) {
+    return "";
+  }
+  return `${toast.key ?? ""}|${toast.tone ?? ""}|${toast.title ?? ""}|${toast.message ?? ""}`;
+}
+
+function renderFloatingBottomDock(toasts = collectStatusToasts(), unsavedBarVisible = hasPendingNavigation() && hasUnsavedChanges()) {
+  const toastMarkup = renderStatusToasts(toasts);
+  const unsavedMarkup = renderUnsavedChangesPrompt(unsavedBarVisible);
+  return `<div class="floating-bottom-dock" data-floating-bottom-dock>${toastMarkup}${unsavedMarkup}</div>`;
+}
+
+function syncFloatingBottomDockDom(options = {}) {
+  if (typeof root === "undefined" || !root) {
+    return;
+  }
+  const dock = root.querySelector("[data-floating-bottom-dock]");
+  if (!dock) {
+    return;
+  }
+  const focusWasInsideDock =
+    Boolean(options?.restoreFocus) &&
+    typeof document !== "undefined" &&
+    typeof dock.contains === "function" &&
+    document.activeElement &&
+    dock.contains(document.activeElement);
+  const unsavedBarVisible = hasPendingNavigation() && hasUnsavedChanges();
+  const toasts = collectStatusToasts();
+  const shell = root.querySelector(".app-shell");
+  if (shell) {
+    shell.classList.toggle("app-shell--with-unsaved-bar", unsavedBarVisible);
+  }
+  dock.innerHTML = `${renderStatusToasts(toasts)}${renderUnsavedChangesPrompt(unsavedBarVisible)}`;
+  syncStatusToastLifecycle(toasts, unsavedBarVisible);
+  if (focusWasInsideDock && typeof dock.querySelector === "function") {
+    const nextFocusable = dock.querySelector(".status-banner__close, .unsaved-bar button");
+    if (nextFocusable && typeof nextFocusable.focus === "function") {
+      nextFocusable.focus();
+    }
+  }
+}
+
+function syncStatusToastLifecycle(toasts = [], unsavedBarVisible = false) {
+  renderedToastSignatures = new Set(toasts.map(statusToastSignature).filter(Boolean));
+  renderedUnsavedBarVisible = Boolean(unsavedBarVisible);
+
+  const autoDismissToasts = toasts.filter((toast) => toast?.autoDismiss && toast.tone === "success");
+  const nextSignature = autoDismissToasts.map(statusToastSignature).join("||");
+  if (!nextSignature) {
+    if (statusToastAutoDismissTimerId !== null && typeof window !== "undefined") {
+      window.clearTimeout(statusToastAutoDismissTimerId);
+      statusToastAutoDismissTimerId = null;
+    }
+    lastAutoDismissToastSignature = "";
+    return;
+  }
+  if (nextSignature === lastAutoDismissToastSignature && statusToastAutoDismissTimerId !== null) {
+    return;
+  }
+  if (statusToastAutoDismissTimerId !== null && typeof window !== "undefined") {
+    window.clearTimeout(statusToastAutoDismissTimerId);
+    statusToastAutoDismissTimerId = null;
+  }
+  lastAutoDismissToastSignature = nextSignature;
+  if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+    statusToastAutoDismissTimerId = window.setTimeout(() => {
+      statusToastAutoDismissTimerId = null;
+      lastAutoDismissToastSignature = "";
+      clearSuccessNotices();
+      syncFloatingBottomDockDom();
+    }, STATUS_TOAST_AUTO_DISMISS_MS);
+  }
+}
+
+function clearSuccessNoticesForView(view) {
+  let cleared = false;
+  if (state.operationNotice?.tone === "success") {
+    state.operationNotice = null;
+    cleared = true;
+  }
+  const guardFieldMap = {
+    guardVerification: "verificationMessage",
+    guardInvitation: "invitationMessage",
+    guardBotCheck: "botCheckMessage",
+    guardSecurity: "securityMessage",
+    guardOperatorNotices: "operatorNoticesMessage",
+    guardModeration: "moderationMessage",
+    guardLogging: "loggingMessage",
+    guardRisk: "riskMessage",
+    guardAdmin: "adminMessage",
+  };
+  const guardField = guardFieldMap[view];
+  if (guardField && state.guard?.[guardField]) {
+    state.guard[guardField] = null;
+    cleared = true;
+  }
+  return cleared;
+}
+
+function clearSuccessNotices() {
+  if (state.operationNotice?.tone === "success") {
+    state.operationNotice = null;
+  }
+  if (state.playlistMessage) {
+    state.playlistMessage = null;
+  }
+  if (state.hostMessage) {
+    state.hostMessage = null;
+  }
+  if (state.support && !state.support.open && state.support.success) {
+    state.support.success = null;
+  }
+  if (state.guard) {
+    for (const field of [
+      "verificationMessage",
+      "invitationMessage",
+      "botCheckMessage",
+      "securityMessage",
+      "operatorNoticesMessage",
+      "moderationMessage",
+      "loggingMessage",
+      "riskMessage",
+      "adminMessage",
+    ]) {
+      if (state.guard[field]) {
+        state.guard[field] = null;
+      }
+    }
+  }
+}
+
+function clearTransientNotices(options = {}) {
+  const preserveOperationNotice = Boolean(options?.preserveOperationNotice);
+  if (!preserveOperationNotice) {
+    state.operationNotice = null;
+  }
+  state.message = null;
+  state.playlistMessage = null;
+  state.playlistError = null;
+  state.userActivityError = null;
+  state.hostMessage = null;
+  state.hostError = null;
+  state.adminPlaylistsError = null;
+  if (state.support && !state.support.open) {
+    state.support.error = null;
+    state.support.success = null;
+  }
+  if (state.guard) {
+    for (const prefix of [
+      "verification",
+      "invitation",
+      "botCheck",
+      "security",
+      "operatorNotices",
+      "moderation",
+      "logging",
+      "risk",
+      "admin",
+    ]) {
+      state.guard[`${prefix}Error`] = null;
+      state.guard[`${prefix}Message`] = null;
+    }
+  }
+  if (statusToastAutoDismissTimerId !== null && typeof window !== "undefined") {
+    window.clearTimeout(statusToastAutoDismissTimerId);
+    statusToastAutoDismissTimerId = null;
+  }
+  lastAutoDismissToastSignature = "";
+  renderedToastSignatures = new Set();
+}
+
+function extractGuardActiveSuccessMessage() {
+  if (!state.guard) {
+    return null;
+  }
+  const featureId = activeGuardFeature().id;
+  const fieldByFeature = {
+    verification: "verificationMessage",
+    invitation: "invitationMessage",
+    "bot-check": "botCheckMessage",
+    security: "securityMessage",
+    "operator-notices": "operatorNoticesMessage",
+    moderation: "moderationMessage",
+    logging: "loggingMessage",
+    risk: "riskMessage",
+    admin: "adminMessage",
+  };
+  const field = fieldByFeature[featureId];
+  return field ? state.guard[field] ?? null : null;
+}
+
+function dismissStatusToast(key) {
+  if (!key) {
+    return;
+  }
+  if (key === "operationNotice") {
+    state.operationNotice = null;
+  } else if (key === "message") {
+    state.message = null;
+  } else if (key === "playlistError") {
+    state.playlistError = null;
+  } else if (key === "playlistMessage") {
+    state.playlistMessage = null;
+  } else if (key === "userActivityError") {
+    state.userActivityError = null;
+  } else if (key === "hostError") {
+    state.hostError = null;
+  } else if (key === "adminPlaylistsError") {
+    state.adminPlaylistsError = null;
+  } else if (key === "hostMessage") {
+    state.hostMessage = null;
+  } else if (key === "supportError" && state.support) {
+    state.support.error = null;
+  } else if (key === "supportSuccess" && state.support) {
+    state.support.success = null;
+  } else if (key.startsWith("guard:") && state.guard) {
+    const [, prefix, kind] = key.split(":");
+    const allowed = new Set([
+      "verification",
+      "invitation",
+      "botCheck",
+      "security",
+      "operatorNotices",
+      "moderation",
+      "logging",
+      "risk",
+      "admin",
+    ]);
+    if (allowed.has(prefix)) {
+      if (kind === "error") {
+        state.guard[`${prefix}Error`] = null;
+      } else if (kind === "success") {
+        state.guard[`${prefix}Message`] = null;
+      }
+    }
+  }
+  syncFloatingBottomDockDom({ restoreFocus: true });
+}
+
+function handleDirtyStateUpdated(view) {
+  let dockNeedsSync = false;
+  if (isViewDirty(view)) {
+    if (clearSuccessNoticesForView(view)) {
+      dockNeedsSync = true;
+    }
+  }
+  if (
+    typeof hasUnsavedChanges === "function" &&
+    typeof hasPendingNavigation === "function" &&
+    !hasUnsavedChanges() &&
+    hasPendingNavigation()
+  ) {
+    clearPendingNavigation();
+    dockNeedsSync = true;
+  }
+  if (dockNeedsSync) {
+    syncFloatingBottomDockDom();
+  }
 }
