@@ -16570,6 +16570,7 @@ function renderHostAdminPanel() {
           <span class="refresh-pill ${refreshBusy ? "refresh-pill--loading" : ""}">
             ${icon("radio")}<span>${escapeHtml(autoRefreshLabel)}</span><small>${escapeHtml(formatTimeOnly(state.hostLastUpdatedAt))}</small>
           </span>
+          ${renderBotMonitorLink()}
           <button class="icon-button icon-button--primary" type="button" data-action="refresh-host" ${refreshBusy ? "disabled" : ""}>
             ${icon("refresh")}<span>${refreshBusy ? "更新中" : "今すぐ更新"}</span>
           </button>
@@ -16586,6 +16587,15 @@ function renderHostAdminPanel() {
           : `<div class="empty-state">${state.hostLoading ? "管理者用情報を取得中です。" : "管理者用情報はまだ取得されていません。"}</div>`
       }
     </section>
+  `;
+}
+
+// Admin-only BOT monitor (monitor/index.html): every guild's command history, VC and both bots' status.
+function renderBotMonitorLink() {
+  return `
+    <a class="icon-button bot-monitor-link" href="./monitor/" target="_blank" rel="noopener" title="全サーバーのコマンド履歴・VC・BOTの状態を別タブで開きます">
+      ${icon("monitor")}<span>BOTモニター</span>${icon("external")}
+    </a>
   `;
 }
 
@@ -16858,6 +16868,7 @@ function renderGuardHostAdminPanel() {
           <span class="refresh-pill ${refreshBusy ? "refresh-pill--loading" : ""}">
             ${icon("radio")}<span>自動更新 ${Math.round(GUARD_STATUS_REFRESH_INTERVAL_MS / 1000)}秒</span><small>${escapeHtml(formatTimeOnly(state.guard.loadedAt))}</small>
           </span>
+          ${renderBotMonitorLink()}
           <button class="icon-button icon-button--primary" type="button" data-action="refresh-guard-admin" ${refreshBusy ? "disabled" : ""}>
             ${icon("refresh")}<span>${refreshBusy ? "更新中" : "今すぐ更新"}</span>
           </button>
