@@ -12660,31 +12660,94 @@ html[data-starfield="active"] body.body--light::before {
 
 /* === 2026-12 Modular Dashboard Upgrades === */
 .upgrade-panel {
-  margin-top: 18px;
+  margin-top: 20px;
 }
 
 .upgrade-details {
-  margin-top: 14px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
-  border-radius: var(--r-md, 12px);
-  padding: 10px 14px;
-  background: color-mix(in srgb, var(--surface-2, #1b1f38) 70%, transparent);
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+  background: var(--surface-2);
+  transition: border-color 140ms ease;
+}
+
+.upgrade-details[open] {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
 }
 
 .upgrade-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   cursor: pointer;
   font-weight: 700;
   color: var(--text-strong);
   font-size: var(--fs-sm);
+  list-style: none;
+  user-select: none;
+}
+
+.upgrade-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.upgrade-details > summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 150ms ease;
+  flex-shrink: 0;
+}
+
+.upgrade-details[open] > summary::after {
+  transform: rotate(225deg) translateY(-2px);
 }
 
 .upgrade-details__body {
-  margin-top: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.upgrade-color-code {
+  margin-left: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.upgrade-color-input {
+  width: 100%;
+  min-height: 46px;
+  height: 46px;
+  padding: 5px 8px !important;
+  cursor: pointer;
 }
 
 .upgrade-review-list {
   display: grid;
+  gap: 14px;
+}
+
+.upgrade-review-card,
+.settings-panel .feature-card.upgrade-review-card,
+.settings-panel .feature-card.upgrade-review-card + .feature-card.upgrade-review-card {
+  display: grid;
   gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.upgrade-review-card > .feature-card__actions {
+  justify-content: flex-start;
 }
 
 .upgrade-review-card__meta {
@@ -12692,130 +12755,304 @@ html[data-starfield="active"] body.body--light::before {
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
-  margin-bottom: 10px;
+}
+
+.upgrade-review-card__meta strong {
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+}
+
+.upgrade-review-card__meta small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 
 .upgrade-ops-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+  margin-top: 14px;
+  align-items: stretch;
+}
+
+.upgrade-ops-card,
+.settings-panel .feature-card.upgrade-ops-card,
+.settings-panel .feature-card.upgrade-ops-card + .feature-card.upgrade-ops-card {
+  display: flex;
+  flex-direction: column;
   gap: 14px;
-  margin-top: 12px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.upgrade-ops-card > .feature-card__actions {
+  margin-top: auto;
+  padding-top: 6px;
+  justify-content: flex-start;
+}
+
+.upgrade-ops-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.upgrade-health-summary {
+  display: grid;
+  gap: 8px;
 }
 
 .upgrade-health-score {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 10px;
 }
 
 .upgrade-health-score strong {
   font-size: 2rem;
   line-height: 1;
   color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.upgrade-health-score span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
 }
 
 .upgrade-health-list {
-  margin: 6px 0;
-  padding-left: 0;
+  margin: 0;
+  padding: 0;
   list-style: none;
   display: grid;
-  gap: 4px;
+  gap: 6px;
   font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.upgrade-health-list li {
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  border: 1px solid var(--line);
 }
 
 .upgrade-badge--danger {
-  background: color-mix(in srgb, #ff6f91 22%, transparent);
-  color: #ff9cb3;
-  border-color: color-mix(in srgb, #ff6f91 48%, transparent);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
 }
 
 .upgrade-danger-btn {
-  color: #ff9cb3;
-  border-color: color-mix(in srgb, #ff6f91 40%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
 }
 
+.upgrade-danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+
+/* Multi-playlist manager bar */
 .upgrade-playlist-bar {
   display: grid;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding: 12px;
-  border-radius: var(--r-md, 12px);
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
-  background: color-mix(in srgb, var(--surface-2, #1b1f38) 65%, transparent);
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.upgrade-playlist-bar__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 
 .upgrade-playlist-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+}
+
+.upgrade-playlist-quota {
+  color: var(--muted-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .upgrade-playlist-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
-  background: transparent;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: var(--r-pill, 999px);
+  border: 1.5px solid var(--border);
+  background: var(--inset);
   color: var(--text);
   font: inherit;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.upgrade-playlist-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(240px, 60vw);
+}
+
+.upgrade-playlist-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .upgrade-playlist-chip.is-active {
-  background: color-mix(in srgb, var(--accent, #7c8cff) 26%, transparent);
-  border-color: var(--accent, #7c8cff);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 72%, transparent);
   color: var(--text-strong);
   font-weight: 700;
 }
 
-.upgrade-playlist-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.upgrade-inline-group {
-  display: flex;
-  flex-wrap: wrap;
+.upgrade-playlist-chip__count {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill, 999px);
+  background: color-mix(in srgb, var(--haze, #ffffff) 12%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-.upgrade-inline-group input,
-.upgrade-inline-group select {
-  min-width: 150px;
-  max-width: 220px;
+.upgrade-playlist-chip.is-active .upgrade-playlist-chip__count {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text-strong);
+}
+
+.upgrade-playlist-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 14px 18px;
+  align-items: end;
+}
+
+.upgrade-playlist-group {
+  min-width: 0;
+}
+
+.upgrade-playlist-group--wide {
+  grid-column: 1 / -1;
+}
+
+.upgrade-control-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.upgrade-control-row > input,
+.upgrade-control-row > select:not(.combobox-source),
+.upgrade-control-row > .combobox,
+.upgrade-control-row .combobox__input {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.upgrade-control-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.upgrade-control-row__actions .icon-button {
+  min-height: 46px;
+  white-space: nowrap;
 }
 
 .upgrade-shared-list {
   display: grid;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.upgrade-shared-list__title {
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
 }
 
 .upgrade-shared-items {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .upgrade-shared-item {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm, 8px);
-  background: color-mix(in srgb, var(--surface-1, #14172b) 70%, transparent);
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--inset);
 }
 
-.upgrade-shared-item small {
+.upgrade-shared-item__meta {
+  min-width: 0;
+}
+
+.upgrade-shared-item__meta strong {
+  display: block;
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+}
+
+.upgrade-shared-item__meta small {
   display: block;
   color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+/* Playlist track row actions (reorder + delete share 1 grid cell) */
+.playlist-track-row {
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+}
+
+.playlist-track-row--readonly {
+  grid-template-columns: 92px minmax(0, 1fr);
+}
+
+.playlist-track-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: end;
 }
 
 .upgrade-reorder-btns {
@@ -12825,7 +13062,109 @@ html[data-starfield="active"] body.body--light::before {
 }
 
 .upgrade-reorder-btn {
-  padding: 2px 7px;
-  min-height: 24px;
+  min-width: 28px;
+  min-height: 21px;
+  height: 21px;
+  padding: 0 6px;
   font-size: 11px;
+  line-height: 1;
+  border-radius: 6px;
+}
+
+/* Role panel 4-column option row & Lo-Fi BGM 5-column preset row */
+.dictionary-row.dictionary-row--role-panel {
+  grid-template-columns: minmax(110px, 0.7fr) minmax(0, 1.15fr) minmax(0, 1fr) 46px;
+  gap: 12px;
+  align-items: end;
+}
+
+.dictionary-row.upgrade-preset-row {
+  grid-template-columns: minmax(0, 1.25fr) 88px 88px minmax(0, 1.35fr) 46px;
+  gap: 12px;
+  align-items: end;
+}
+
+.dictionary-row.dictionary-row--role-panel .dictionary-row__remove,
+.dictionary-row.upgrade-preset-row .dictionary-row__remove {
+  min-height: 46px;
+  height: 46px;
+  width: 46px;
+  padding: 0;
+  justify-content: center;
+}
+
+@media (max-width: 980px) {
+  .upgrade-playlist-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dictionary-row.dictionary-row--role-panel,
+  .dictionary-row.upgrade-preset-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+  }
+
+  .dictionary-row.dictionary-row--role-panel .dictionary-row__remove,
+  .dictionary-row.upgrade-preset-row .dictionary-row__remove {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
+
+@media (max-width: 720px) {
+  .playlist-track-row,
+  .playlist-track-row--readonly {
+    grid-template-columns: 74px minmax(0, 1fr);
+  }
+
+  .playlist-track-row__actions {
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-self: stretch;
+  }
+
+  .playlist-track-row__actions .playlist-track-row__remove {
+    flex: 1 1 auto;
+    width: auto;
+  }
+
+  .upgrade-reorder-btns {
+    flex-direction: row;
+  }
+
+  .upgrade-reorder-btn {
+    min-width: 38px;
+    min-height: 38px;
+    height: 38px;
+  }
+}
+
+@media (max-width: 600px) {
+  .upgrade-playlist-bar {
+    padding: 14px;
+  }
+
+  .upgrade-control-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .upgrade-control-row__actions {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .upgrade-control-row__actions .icon-button {
+    flex: 1 1 auto;
+    min-height: 42px;
+    justify-content: center;
+  }
+
+  .dictionary-row.dictionary-row--role-panel,
+  .dictionary-row.upgrade-preset-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -158,8 +158,8 @@
             <input type="text" maxlength="256" value="${escapeAttribute(settings.embed_title || "")}" placeholder="${isLeave ? "また会える日まで" : "ようこそ [serverName] へ！"}" data-welcome-message-field="embed_title" ${settings.use_embed ? "" : "disabled"} />
           </label>
           <label class="field">
-            <span>Embed カラー</span>
-            <input type="color" value="${escapeAttribute(colorValue)}" data-welcome-message-field="embed_color" ${settings.use_embed || settings.card_enabled ? "" : "disabled"} />
+            <span>Embed カラー <code class="upgrade-color-code">${escapeHtml(colorValue)}</code></span>
+            <input class="upgrade-color-input" type="color" value="${escapeAttribute(colorValue)}" data-welcome-message-field="embed_color" ${settings.use_embed || settings.card_enabled ? "" : "disabled"} />
           </label>
           <label class="field">
             <span>Embed フッター</span>
@@ -233,12 +233,18 @@
         </div>
         <p class="guard-inline-hint"><code>/lofi_bgm</code> 開始時の既定値、スリープタイマー、ポモドーロタイマー（<code>/lofi_timer</code>）、カスタムプリセット（<code>/lofi_preset</code>）を設定します。</p>
         <div class="settings-grid">
-          <label class="field">
-            <span>既定 BGM 音量: <strong>${s.default_bgm_volume}%</strong></span>
+          <label class="field range-field">
+            <div class="range-field__header">
+              <span>既定 BGM 音量</span>
+              <strong>${s.default_bgm_volume}%</strong>
+            </div>
             <input type="range" min="0" max="100" step="1" value="${s.default_bgm_volume}" data-lofi-field="default_bgm_volume" />
           </label>
-          <label class="field">
-            <span>既定 環境音（BGS）音量: <strong>${s.default_bgs_volume}%</strong></span>
+          <label class="field range-field">
+            <div class="range-field__header">
+              <span>既定 環境音（BGS）音量</span>
+              <strong>${s.default_bgs_volume}%</strong>
+            </div>
             <input type="range" min="0" max="100" step="1" value="${s.default_bgs_volume}" data-lofi-field="default_bgs_volume" />
           </label>
           <label class="field">
@@ -407,8 +413,8 @@
         ${up.guardOpsError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(up.guardOpsError)}</span></p>` : ""}
         ${up.guardOpsMessage ? `<p class="status-banner">${icon("shield")}<span>${escapeHtml(up.guardOpsMessage)}</span></p>` : ""}
 
-        <div class="guard-moderation-foundation-grid upgrade-ops-grid">
-          <article class="feature-card">
+        <div class="upgrade-ops-grid">
+          <article class="feature-card upgrade-ops-card">
             <div class="feature-card__header">
               <div class="panel-heading">${icon("shield")}<h3>実権限ヘルスチェック</h3></div>
               ${ops?.raid_mode_active ? `<span class="feature-status upgrade-badge--danger">レイド防御発動中</span>` : ""}
@@ -427,14 +433,14 @@
             }
           </article>
 
-          <article class="feature-card">
+          <article class="feature-card upgrade-ops-card">
             <div class="feature-card__header">
               <div class="panel-heading">${icon("lock")}<h3>緊急ロックダウン</h3></div>
               <span class="feature-status ${lockdown?.active ? "upgrade-badge--danger" : ""}">
                 ${lockdown ? (lockdown.active ? `ロック中 (${lockdown.locked_count}ch)` : "通常") : "未取得"}
               </span>
             </div>
-            <div class="settings-grid">
+            <div class="upgrade-ops-fields">
               <label class="field">
                 <span>対象チャンネル</span>
                 <select data-upgrade-field="guardLockdownChannelId" ${!apiConnected || busy ? "disabled" : ""}>
@@ -457,7 +463,7 @@
             </div>
           </article>
 
-          <article class="feature-card">
+          <article class="feature-card upgrade-ops-card">
             <div class="feature-card__header">
               <div class="panel-heading">${icon("folder")}<h3>構成バックアップ＆復元</h3></div>
               <span class="feature-status ${backup ? "feature-status--on" : ""}">${backup ? "保存済み" : "未作成/未取得"}</span>
@@ -477,7 +483,7 @@
             </div>
           </article>
 
-          <article class="feature-card">
+          <article class="feature-card upgrade-ops-card">
             <div class="feature-card__header">
               <div class="panel-heading">${icon("sparkle")}<h3>1分セットアップ即時適用</h3></div>
             </div>
@@ -511,52 +517,73 @@
 
     return `
       <div class="upgrade-playlist-bar">
-        <div class="upgrade-playlist-tabs" role="tablist" aria-label="プレイリスト一覧">
-          ${lists
-            .map(
-              (item) => `
-            <button
-              type="button"
-              role="tab"
-              aria-selected="${item.id === activeId}"
-              class="upgrade-playlist-chip ${item.id === activeId ? "is-active" : ""}"
-              data-action="playlist-select-list"
-              data-playlist-id="${escapeAttribute(item.id)}"
-              ${busy ? "disabled" : ""}
-            >
-              <span>${escapeHtml(item.name)}</span>
-              <small>${item.track_count ?? (item.tracks?.length || 0)}</small>
-              ${(item.shared_guild_ids || []).length ? `<small title="サーバー共有中">🔗</small>` : ""}
-            </button>
-          `,
-            )
-            .join("")}
+        <div class="upgrade-playlist-bar__top">
+          <div class="upgrade-playlist-tabs" role="tablist" aria-label="プレイリスト一覧">
+            ${lists
+              .map(
+                (item) => `
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${item.id === activeId}"
+                class="upgrade-playlist-chip ${item.id === activeId ? "is-active" : ""}"
+                data-action="playlist-select-list"
+                data-playlist-id="${escapeAttribute(item.id)}"
+                ${busy ? "disabled" : ""}
+              >
+                <span class="upgrade-playlist-chip__name">${escapeHtml(item.name)}</span>
+                <span class="upgrade-playlist-chip__count">${item.track_count ?? (item.tracks?.length || 0)}</span>
+                ${(item.shared_guild_ids || []).length ? `<span class="upgrade-playlist-chip__badge" title="サーバー共有中">🔗</span>` : ""}
+              </button>
+            `,
+              )
+              .join("")}
+          </div>
+          <span class="upgrade-playlist-quota">${lists.length} / ${MAX_NAMED_PLAYLISTS} リスト</span>
         </div>
+
         <div class="upgrade-playlist-controls">
-          <div class="upgrade-inline-group">
-            <input type="text" maxlength="60" value="${escapeAttribute(up.playlistNewName)}" placeholder="新しいリスト名（例: 作業用）" data-upgrade-field="playlistNewName" ${busy || lists.length >= MAX_NAMED_PLAYLISTS ? "disabled" : ""} />
-            <button class="icon-button icon-button--ghost" type="button" data-action="playlist-create-list" ${busy || lists.length >= MAX_NAMED_PLAYLISTS ? "disabled" : ""}>
-              ${icon("plus")}<span>新規作成</span>
-            </button>
+          <div class="field upgrade-playlist-group">
+            <span>新しいプレイリスト</span>
+            <div class="upgrade-control-row">
+              <input type="text" maxlength="60" value="${escapeAttribute(up.playlistNewName)}" placeholder="例: 作業用 / ゲーム用" aria-label="新しいリスト名" data-upgrade-field="playlistNewName" ${busy || lists.length >= MAX_NAMED_PLAYLISTS ? "disabled" : ""} />
+              <div class="upgrade-control-row__actions">
+                <button class="icon-button icon-button--ghost" type="button" data-action="playlist-create-list" ${busy || lists.length >= MAX_NAMED_PLAYLISTS ? "disabled" : ""}>
+                  ${icon("plus")}<span>新規作成</span>
+                </button>
+              </div>
+            </div>
           </div>
-          <div class="upgrade-inline-group">
-            <input type="text" maxlength="60" value="${escapeAttribute(up.playlistRenameDraft || active?.name || "")}" placeholder="リスト名を変更" data-upgrade-field="playlistRenameDraft" ${busy ? "disabled" : ""} />
-            <button class="icon-button icon-button--ghost" type="button" data-action="playlist-rename-list" data-playlist-id="${escapeAttribute(activeId)}" ${busy ? "disabled" : ""}><span>名前変更</span></button>
-            <button class="icon-button icon-button--ghost upgrade-danger-btn" type="button" data-action="playlist-delete-list" data-playlist-id="${escapeAttribute(activeId)}" ${busy || lists.length <= 1 ? "disabled" : ""}><span>削除</span></button>
+
+          <div class="field upgrade-playlist-group">
+            <span>選択中のリストを編集</span>
+            <div class="upgrade-control-row">
+              <input type="text" maxlength="60" value="${escapeAttribute(up.playlistRenameDraft || active?.name || "")}" placeholder="リスト名を変更" aria-label="選択中リスト名" data-upgrade-field="playlistRenameDraft" ${busy ? "disabled" : ""} />
+              <div class="upgrade-control-row__actions">
+                <button class="icon-button icon-button--ghost" type="button" data-action="playlist-rename-list" data-playlist-id="${escapeAttribute(activeId)}" ${busy ? "disabled" : ""}><span>名前変更</span></button>
+                <button class="icon-button icon-button--ghost upgrade-danger-btn" type="button" data-action="playlist-delete-list" data-playlist-id="${escapeAttribute(activeId)}" ${busy || lists.length <= 1 ? "disabled" : ""}><span>削除</span></button>
+              </div>
+            </div>
           </div>
+
           ${
             guilds.length
               ? `
-            <div class="upgrade-inline-group">
-              <select data-upgrade-field="playlistShareGuildId" ${busy ? "disabled" : ""}>
-                ${guilds.map((g) => `<option value="${escapeAttribute(g.id)}" ${String(g.id) === String(selectedShareGuild) ? "selected" : ""}>${escapeHtml(g.name)}${sharedIds.has(String(g.id)) ? " (共有中)" : ""}</option>`).join("")}
-              </select>
-              <button class="icon-button ${isSharedToSelected ? "icon-button--primary" : "icon-button--ghost"}" type="button" data-action="playlist-toggle-share" data-playlist-id="${escapeAttribute(activeId)}" ${busy || !selectedShareGuild ? "disabled" : ""}>
-                <span>${isSharedToSelected ? "共有中（解除）" : "サーバーに共有"}</span>
-              </button>
-              <button class="icon-button icon-button--ghost" type="button" data-action="playlist-load-shared" ${up.sharedLoading || !selectedShareGuild ? "disabled" : ""}>
-                <span>${up.sharedLoading ? "読込中..." : "共有リストを見る"}</span>
-              </button>
+            <div class="field upgrade-playlist-group upgrade-playlist-group--wide">
+              <span>サーバー共有</span>
+              <div class="upgrade-control-row">
+                <select aria-label="共有先サーバー" data-upgrade-field="playlistShareGuildId" ${busy ? "disabled" : ""}>
+                  ${guilds.map((g) => `<option value="${escapeAttribute(g.id)}" ${String(g.id) === String(selectedShareGuild) ? "selected" : ""}>${escapeHtml(g.name)}${sharedIds.has(String(g.id)) ? " (共有中)" : ""}</option>`).join("")}
+                </select>
+                <div class="upgrade-control-row__actions">
+                  <button class="icon-button ${isSharedToSelected ? "icon-button--primary" : "icon-button--ghost"}" type="button" data-action="playlist-toggle-share" data-playlist-id="${escapeAttribute(activeId)}" ${busy || !selectedShareGuild ? "disabled" : ""}>
+                    <span>${isSharedToSelected ? "共有中（解除）" : "サーバーに共有"}</span>
+                  </button>
+                  <button class="icon-button icon-button--ghost" type="button" data-action="playlist-load-shared" ${up.sharedLoading || !selectedShareGuild ? "disabled" : ""}>
+                    <span>${up.sharedLoading ? "読込中..." : "共有リストを見る"}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           `
               : ""
@@ -567,13 +594,13 @@
           up.sharedPlaylists.length
             ? `
           <div class="upgrade-shared-list">
-            <strong>共有プレイリスト（${up.sharedPlaylists.length}件）</strong>
+            <strong class="upgrade-shared-list__title">共有プレイリスト（${up.sharedPlaylists.length}件）</strong>
             <div class="upgrade-shared-items">
               ${up.sharedPlaylists
                 .map(
                   (row) => `
                 <div class="upgrade-shared-item">
-                  <div>
+                  <div class="upgrade-shared-item__meta">
                     <strong>${escapeHtml(row.name)}</strong>
                     <small>${row.track_count}曲 / ${escapeHtml(row.owner_username || row.owner_user_id)}</small>
                   </div>

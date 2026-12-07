@@ -15330,7 +15330,7 @@ function renderPlaylistTrack(track, options = {}) {
       ${
         readonly
           ? ""
-          : `${window.DiscatUpgrades?.renderPlaylistReorderButtons?.({
+          : `<div class="playlist-track-row__actions">${window.DiscatUpgrades?.renderPlaylistReorderButtons?.({
               trackId: track.id,
               index: options.index,
               total: options.total ?? 0,
@@ -15338,7 +15338,7 @@ function renderPlaylistTrack(track, options = {}) {
               escapeAttribute,
             }) ?? ""}<button class="icon-button icon-button--ghost playlist-track-row__remove" type="button" data-action="playlist-delete-track" data-track-id="${escapedTrackId}" title="削除" ${state.playlistSaving ? "disabled" : ""}>
               ${icon("trash")}
-            </button>`
+            </button></div>`
       }
     </article>
   `;
@@ -16427,7 +16427,7 @@ function renderRolePanelSettings(textChannels, roles) {
 
 function renderRolePanelOption(option, index, roles, optionsLoading) {
   return `
-    <div class="dictionary-row">
+    <div class="dictionary-row dictionary-row--role-panel">
       <label class="field dictionary-row__field">
         <span>リアクション絵文字</span>
         <input type="text" maxlength="100" value="${escapeAttribute(option.emoji)}" placeholder="例: 🎮 または &lt;:name:id&gt;" data-role-panel-option-index="${index}" data-role-panel-option-field="emoji" ${optionsLoading ? "disabled" : ""} />
