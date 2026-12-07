@@ -1071,6 +1071,7 @@ const state = {
       member_actions_enabled: false,
     },
     loggingSettings: [],
+    loggingHealth: [],
     riskSettings: [],
     riskActions: GUARD_RISK_ACTIONS.filter((action) => ["none", "log"].includes(action.id)),
     riskMemberActionsEnabled: false,
@@ -5905,6 +5906,7 @@ function resetGuardAuthenticatedState() {
   state.guard.moderationSettings = [];
   state.guard.moderationCatalog = normalizeGuardModerationCatalog(null);
   state.guard.loggingSettings = [];
+  state.guard.loggingHealth = [];
   state.guard.invitationSettings = [];
   state.guard.operatorNoticesSettings = [];
   state.guard.riskSettings = [];
@@ -8043,6 +8045,7 @@ async function performGuardDataLoad(options = {}) {
       }
       if (loggingResult.status === "fulfilled") {
         state.guard.loggingSettings = normalizeGuardLoggingSettings(loggingResult.value?.settings);
+        state.guard.loggingHealth = normalizeGuardLoggingHealth(loggingResult.value?.health);
       }
       if (riskResult.status === "fulfilled") {
         state.guard.riskSettings = normalizeGuardRiskSettings(riskResult.value?.settings);
@@ -8133,6 +8136,7 @@ async function performGuardDataLoad(options = {}) {
   state.guard.moderationSettings = [];
   state.guard.moderationCatalog = normalizeGuardModerationCatalog(null);
   state.guard.loggingSettings = [];
+  state.guard.loggingHealth = [];
   state.guard.riskSettings = [];
   state.guard.riskActions = GUARD_RISK_ACTIONS.filter((action) => ["none", "log"].includes(action.id));
   state.guard.riskMemberActionsEnabled = false;
@@ -11327,6 +11331,10 @@ function renderGuardLogging() {
   const form = normalizeGuardLoggingForm(state.guard.loggingForm);
   const selectedGuild = guardLoggingSelectedGuild();
   const dirty = isViewDirty("guardLogging");
+  const healthRows = selectedGuild
+    ? state.guard.loggingHealth.filter((row) => row.guild_id === selectedGuild.id)
+    : [];
+  const healthByChannel = new Map(healthRows.map((row) => [row.channel_id, row]));
   return `
     ${renderGuardApiNotice()}
     <section class="settings-panel guard-verification-panel guard-logging-panel" id="guard-logging-settings">
@@ -11342,6 +11350,7 @@ function renderGuardLogging() {
       <div class="status-banner guard-privacy-note">
         ${icon("activity")}<span>参加、BAN、招待、ロール、チャンネル、VC入退室・移動・状態変更、メッセージなどのログ送信先をイベントごとに設定します。</span>
       </div>
+      ${renderGuardLoggingHealth(selectedGuild, healthRows)}
       <form class="guard-moderation-form guard-logging-form" data-guard-logging-form>
         <div class="field guard-selected-server">
           <span>選択中のサーバー</span>
@@ -11349,7 +11358,7 @@ function renderGuardLogging() {
           <small>${escapeHtml(selectedGuild?.id ?? "未選択")}</small>
         </div>
         <div class="guard-moderation-grid guard-logging-grid">
-          ${GUARD_LOGGING_EVENTS.map((event) => renderGuardLoggingEventCard(event, form.events[event.id], selectedGuild)).join("")}
+          ${GUARD_LOGGING_EVENTS.map((event) => renderGuardLoggingEventCard(event, form.events[event.id], selectedGuild, healthByChannel)).join("")}
         </div>
       </form>
       ${state.guard.verificationOptionsError ? `<p class="guard-inline-hint">チャンネル候補を読み込めませんでした: ${escapeHtml(state.guard.verificationOptionsError)}</p>` : ""}
@@ -11357,15 +11366,19 @@ function renderGuardLogging() {
   `;
 }
 
-function renderGuardLoggingEventCard(event, settings, guild) {
+function renderGuardLoggingEventCard(event, settings, guild, healthByChannel = new Map()) {
   const normalized = normalizeGuardLoggingEventSettings(event.id, settings);
   const configured = Boolean(normalized.enabled && normalized.channel_id);
-  const statusText = configured ? "有効" : normalized.enabled ? "送信先未設定" : normalized.channel_id ? "OFF（送信先あり）" : "無効";
+  const unhealthy = configured ? healthByChannel.get(normalized.channel_id) : null;
+  const statusText = unhealthy
+    ? guardLoggingHealthShortStatus(unhealthy)
+    : configured ? "有効" : normalized.enabled ? "送信先未設定" : normalized.channel_id ? "OFF（送信先あり）" : "無効";
+  const statusClass = unhealthy ? "feature-status--warning" : configured ? "feature-status--on" : "";
   return `
     <article class="feature-card guard-moderation-card guard-logging-card">
       <div class="feature-card__header">
         <div class="panel-heading">${icon(event.icon)}<h2>${escapeHtml(event.label)}</h2></div>
-        <span class="feature-status ${configured ? "feature-status--on" : ""}">${statusText}</span>
+        <span class="feature-status ${statusClass}">${statusText}</span>
       </div>
       <p class="guard-moderation-card__description">${escapeHtml(event.description)}</p>
       <div class="settings-grid guard-moderation-card__fields guard-logging-card__fields">
@@ -11379,6 +11392,101 @@ function renderGuardLoggingEventCard(event, settings, guild) {
       </div>
     </article>
   `;
+}
+
+function normalizeGuardLoggingHealth(rows) {
+  if (!Array.isArray(rows)) return [];
+  const stringList = (value) => (Array.isArray(value) ? value.map((item) => String(item ?? "")).filter(Boolean) : []);
+  return rows
+    .filter(isObject)
+    .map((row) => ({
+      guild_id: String(row.guild_id ?? ""),
+      channel_id: String(row.channel_id ?? ""),
+      channel_name: typeof row.channel_name === "string" ? row.channel_name : "",
+      status: String(row.status ?? ""),
+      missing_permission_labels: stringList(row.missing_permission_labels),
+      event_labels: stringList(row.event_labels),
+      skipped_count: Math.max(0, Number(row.skipped_count) || 0),
+      first_failed_at: typeof row.first_failed_at === "string" ? row.first_failed_at : "",
+      paused_until: typeof row.paused_until === "string" ? row.paused_until : "",
+    }))
+    .filter((row) => row.guild_id && row.channel_id);
+}
+
+function guardLoggingHealthShortStatus(row) {
+  if (row.status === "missing_permissions") {
+    return row.missing_permission_labels.length === 1 && row.missing_permission_labels[0] === "ファイルを添付"
+      ? "添付ファイル送信不可"
+      : "送信停止中（権限不足）";
+  }
+  if (row.status === "channel_missing") return "送信先が見つかりません";
+  return "送信停止中";
+}
+
+function guardLoggingHealthReason(row) {
+  if (row.status === "missing_permissions") {
+    return `Guardに次の権限がありません: ${row.missing_permission_labels.join("、") || "不明"}。チャンネルの「権限」でGuard（またはGuardのロール）に許可してください。`;
+  }
+  if (row.status === "channel_missing") {
+    return "チャンネルが削除されたか、Guardから見えません。下の設定で送信先を選び直してください。";
+  }
+  return "Discordが送信を拒否し続けたため、30分ごとに再試行しています。チャンネルの権限設定を確認してください。";
+}
+
+function renderGuardLoggingHealth(guild, rows) {
+  if (!guild || !rows.length) return "";
+  const channels = guild.text_channels ?? [];
+  const channelLabel = (row) => {
+    const found = channels.find((channel) => String(channel.id) === row.channel_id);
+    return found?.name || row.channel_name || row.channel_id;
+  };
+  const since = (row) => {
+    const parsed = row.first_failed_at ? new Date(row.first_failed_at) : null;
+    return parsed && !Number.isNaN(parsed.getTime())
+      ? `${parsed.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}から`
+      : "";
+  };
+  return `
+    <article class="status-banner status-banner--warning guard-logging-health" role="alert">
+      <span class="status-banner__icon">${icon("alert")}</span>
+      <span class="status-banner__copy">
+        <strong>ログを送れていないチャンネルがあります（${rows.length}件）</strong>
+        <span>直すとGuardが自動で送信を再開します（最大15分ほど）。</span>
+        <ul class="guard-logging-health__list">
+          ${rows
+            .map(
+              (row) => `
+                <li>
+                  <strong>#${escapeHtml(channelLabel(row))}</strong>
+                  <span>${escapeHtml(guardLoggingHealthReason(row))}</span>
+                  <small>${escapeHtml(
+                    [
+                      row.event_labels.length ? `止まっているログ: ${row.event_labels.join("、")}` : "",
+                      row.skipped_count ? `未送信 ${row.skipped_count.toLocaleString("ja-JP")}件` : "",
+                      since(row),
+                    ]
+                      .filter(Boolean)
+                      .join(" ・ "),
+                  )}</small>
+                </li>
+              `,
+            )
+            .join("")}
+        </ul>
+      </span>
+    </article>
+  `;
+}
+
+async function refreshGuardLoggingHealth(guardSession) {
+  try {
+    const payload = await guardFetchJson(guardApiUrl("/logging/settings"));
+    if (!guardSessionIsCurrent(guardSession)) return;
+    state.guard.loggingHealth = normalizeGuardLoggingHealth(payload?.health);
+    render();
+  } catch {
+    // Health is advisory; the next full load refreshes it.
+  }
 }
 
 function renderGuardLoggingChannelField(eventId, selectedValue, guild) {
@@ -12681,6 +12789,8 @@ async function saveGuardLoggingSettings() {
     clearPendingNavigation();
     state.guard.loggingMessage = "ログ機能の設定を保存しました。";
     saved = guardSessionIsCurrent(guardSession);
+    // Guard re-checks the saved log channels right after saving.
+    window.setTimeout(() => refreshGuardLoggingHealth(guardSession), 2500);
   } catch (error) {
     if (guardSessionIsCurrent(guardSession)) {
       const committedNotice = guardCommittedSettingsNotice(error);

@@ -12614,3 +12614,45 @@ html[data-starfield="active"] body.body--light::before {
   content-visibility: auto;
   contain-intrinsic-size: auto 76px;
 }
+
+/* Guard log channels that Guard can no longer post into */
+.feature-status--warning {
+  border: 0;
+  background: color-mix(in srgb, var(--amber) 18%, transparent);
+  color: var(--amber);
+}
+
+.guard-logging-health {
+  box-shadow: none;
+}
+
+.guard-logging-health__list {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guard-logging-health__list li {
+  display: grid;
+  gap: 3px;
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--amber) 9%, transparent);
+}
+
+.guard-logging-health__list li strong {
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+}
+
+.guard-logging-health__list li span {
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+.guard-logging-health__list li small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}

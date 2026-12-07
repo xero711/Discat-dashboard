@@ -22,6 +22,7 @@ const TIME_ZONE = "Asia/Tokyo";
 const TABS = [
   { id: "overview", label: "概要", icon: "◎" },
   { id: "commands", label: "コマンド履歴", icon: "⌘" },
+  { id: "history", label: "長期推移", icon: "↗" },
   { id: "voice", label: "VC", icon: "♪" },
   { id: "guilds", label: "サーバー", icon: "▦" },
   { id: "guard", label: "Guardイベント", icon: "⛨" },
@@ -51,6 +52,21 @@ const STATUS_LABELS = {
 };
 
 const FEATURE_LABELS = { tts: "読み上げ", music: "音楽", lofi: "Lo-fi BGM" };
+const COMMAND_KINDS = ["slash", "user", "message"];
+
+// custom_id prefix -> feature name, for buttons / selects / forms
+const COMPONENT_FEATURES = [
+  ["discat_one:fortune", "おみくじ"],
+  ["discat_one:bump_rank", "BUMPランキング"],
+  ["lofi_bgm", "Lo-fi BGM"],
+  ["music", "音楽"],
+  ["playlist", "プレイリスト"],
+  ["temporary_voice", "一時VC"],
+  ["ticket", "チケット"],
+  ["tts", "読み上げ"],
+  ["bot_check", "BOTチェック"],
+  ["guard:verify_review", "認証レビュー"],
+];
 
 const GUARD_EVENT_LABELS = {
   member_joined: "メンバー参加",
@@ -111,6 +127,7 @@ const state = {
   guildFilters: { query: "", sort: "members" },
   guardFilters: { query: "", type: "all", guild: "all" },
   voiceHistoryFilter: "all",
+  historyMetric: "all",
 };
 
 // ---------------------------------------------------------------- utilities
@@ -330,6 +347,7 @@ function render() {
   container.innerHTML = `
     ${renderHeader()}
     ${state.error ? `<div class="banner banner--warn" role="status">⚠ ${escapeHtml(state.error)}（前回取得したデータを表示中）</div>` : ""}
+    ${renderAlerts()}
     ${renderTabs()}
     <main class="monitor__main" id="monitor-main">${renderActiveTab()}</main>
     <footer class="monitor__footer">
@@ -413,6 +431,27 @@ function renderHeader() {
   `;
 }
 
+const ALERT_ICONS = { critical: "⛔", warning: "⚠", info: "ⓘ" };
+
+function renderAlerts() {
+  const alerts = state.data.alerts || [];
+  if (!alerts.length) return "";
+  return `
+    <section class="alerts" aria-label="注意が必要な項目">
+      ${alerts.map((alert) => `
+        <div class="alert alert--${escapeHtml(alert.level)}" role="${alert.level === "critical" ? "alert" : "status"}">
+          <span class="alert__icon" aria-hidden="true">${ALERT_ICONS[alert.level] || "ⓘ"}</span>
+          <div class="alert__body">
+            <strong>${escapeHtml(alert.title)}</strong>
+            ${alert.detail || alert.since
+              ? `<span>${escapeHtml(alert.detail || "")}${alert.since ? ` 最終更新: ${escapeHtml(formatRelative(alert.since))}` : ""}</span>`
+              : ""}
+          </div>
+        </div>`).join("")}
+    </section>
+  `;
+}
+
 function refreshIndicatorText() {
   if (state.loading) return "更新中…";
   if (!state.lastLoadedAt) return "";
@@ -452,6 +491,8 @@ function renderActiveTab() {
   switch (state.tab) {
     case "commands":
       return renderCommandsTab();
+    case "history":
+      return renderHistoryTab();
     case "voice":
       return renderVoiceTab();
     case "guilds":
@@ -597,7 +638,7 @@ function renderStackedBars(items, labelFor, labelEvery) {
   const height = 180;
   const padBottom = 22;
   const padTop = 14;
-  const gap = items.length > 12 ? 4 : 10;
+  const gap = items.length > 60 ? 1.5 : items.length > 12 ? 4 : 10;
   const barWidth = (width - gap * (items.length - 1)) / items.length;
   const usable = height - padBottom - padTop;
   const bars = items.map((item, index) => {
@@ -611,8 +652,13 @@ function renderStackedBars(items, labelFor, labelEvery) {
     const singleHeight = (single / max) * usable;
     const baseY = height - padBottom;
     const title = `${labelFor(item)}: ${single ? `${single}件` : `One ${one} / Guard ${guard}`}`;
-    const label = index % labelEvery === 0 || index === items.length - 1
-      ? `<text x="${x + barWidth / 2}" y="${height - 6}" text-anchor="middle">${escapeHtml(labelFor(item))}</text>`
+    // Edge labels are anchored inward so thin bars (90-day view) don't clip them.
+    const isFirst = index === 0;
+    const isLast = index === items.length - 1;
+    const anchor = items.length > 12 && isFirst ? "start" : items.length > 12 && isLast ? "end" : "middle";
+    const labelX = anchor === "start" ? x : anchor === "end" ? x + barWidth : x + barWidth / 2;
+    const label = index % labelEvery === 0 || isLast
+      ? `<text x="${labelX}" y="${height - 6}" text-anchor="${anchor}">${escapeHtml(labelFor(item))}</text>`
       : "";
     return `
       <g><title>${escapeHtml(title)}</title>
@@ -627,10 +673,28 @@ function renderStackedBars(items, labelFor, labelEvery) {
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="件数グラフ" preserveAspectRatio="xMidYMid meet">${bars}</svg>`;
 }
 
+function componentFeature(name) {
+  const text = String(name || "");
+  const match = COMPONENT_FEATURES.find(([prefix]) => text === prefix || text.startsWith(`${prefix}:`));
+  return match ? { label: match[1], rest: text.slice(match[0].length).replace(/^:/, "") } : null;
+}
+
+function isAutoComponentId(name) {
+  // discord.py gives components without a custom_id a random 32-hex id; the API shows it as "*".
+  return name === "*" || /^[0-9a-f]{32}$/.test(String(name || ""));
+}
+
 function commandDisplayName(entry) {
   const name = entry.name || "(不明)";
-  if (entry.kind === "slash") return `/${name}`;
-  return name;
+  if (COMMAND_KINDS.includes(entry.kind)) return entry.kind === "slash" ? `/${name}` : name;
+  const label = entry.label ? `「${entry.label}」` : "";
+  const feature = componentFeature(name);
+  if (feature) return label ? `${feature.label}${label}` : `${feature.label}${feature.rest ? ` · ${feature.rest}` : ""}`;
+  if (isAutoComponentId(name)) {
+    const source = entry.source_command ? `/${entry.source_command} の` : "";
+    return `${source}${KIND_LABELS[entry.kind] || "操作"}${label || "（名前なし）"}`;
+  }
+  return label ? `${name}${label}` : name;
 }
 
 function renderTopCommands(rows) {
@@ -686,6 +750,9 @@ function filteredCommands() {
     if (!query) return true;
     const haystack = [
       entry.name,
+      entry.label,
+      commandDisplayName(entry),
+      ...(entry.values || []),
       entry.guild_name,
       entry.channel_name,
       entry.user_display,
@@ -764,7 +831,9 @@ function renderCommandsTab() {
 
 function renderCommandRow(entry) {
   const options = (entry.options || []).map((option) =>
-    `<span class="option"><span>${escapeHtml(option.name)}</span>${escapeHtml(option.value)}</span>`).join("");
+    `<span class="option"><span>${escapeHtml(option.name)}</span>${escapeHtml(option.value)}</span>`)
+    .concat((entry.values || []).length ? [`<span class="option"><span>選択</span>${escapeHtml(entry.values.join("、"))}</span>`] : [])
+    .join("");
   const kind = entry.kind && entry.kind !== "slash" ? `<span class="chip chip--muted">${escapeHtml(KIND_LABELS[entry.kind] || entry.kind)}</span>` : "";
   const source = entry.source_command ? `<span class="cell-sub">/${escapeHtml(entry.source_command)} から</span>` : "";
   return `
@@ -834,13 +903,16 @@ function renderRankTable(rows, label) {
 }
 
 function exportCommandsCsv() {
-  const header = ["日時", "BOT", "種類", "コマンド", "オプション", "ユーザー", "ユーザーID", "サーバー", "サーバーID", "チャンネル", "結果", "エラー", "応答ms"];
+  const header = ["日時", "BOT", "種類", "コマンド", "ID", "オプション", "ユーザー", "ユーザーID", "サーバー", "サーバーID", "チャンネル", "結果", "エラー", "応答ms"];
   const lines = [header].concat(filteredCommands().map((entry) => [
     formatDateTime(entry.ts, { seconds: true }),
     BOT_META[entry.bot]?.label || entry.bot,
     KIND_LABELS[entry.kind] || entry.kind || "",
+    commandDisplayName(entry),
     entry.name || "",
-    (entry.options || []).map((option) => `${option.name}=${option.value}`).join(" "),
+    (entry.options || []).map((option) => `${option.name}=${option.value}`)
+      .concat((entry.values || []).length ? [`選択=${entry.values.join("/")}`] : [])
+      .join(" "),
     entry.user_display || entry.user_name || "",
     entry.user_id || "",
     entry.guild_name || "",
@@ -864,6 +936,104 @@ function exportCommandsCsv() {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------------------------------------------------------------- long-term history tab
+
+function sumBy(rows, key) {
+  return rows.reduce((total, row) => total + (Number(row[key]) || 0), 0);
+}
+
+function monthLabel(value) {
+  const [year, month] = String(value || "").split("-");
+  return year && month ? `${year}年${Number(month)}月` : value;
+}
+
+function shortDayLabel(value) {
+  const [, month, day] = String(value || "").split("-");
+  return month && day ? `${Number(month)}/${Number(day)}` : value;
+}
+
+function renderHistoryTab() {
+  const history = state.data.history || {};
+  const days = history.days || [];
+  const months = history.months || [];
+  const metric = state.historyMetric || "all";
+  const valueFor = (row, bot) =>
+    (Number(row[`${bot}_commands`]) || 0) + (metric === "all" ? Number(row[`${bot}_interactions`]) || 0 : 0);
+  const chartItems = days.map((row) => ({ date: row.date, one: valueFor(row, "one"), guard: valueFor(row, "guard") }));
+  const last30 = days.slice(-30);
+  const commands90 = sumBy(days, "one_commands") + sumBy(days, "guard_commands");
+  const interactions90 = sumBy(days, "one_interactions") + sumBy(days, "guard_interactions");
+  const errors90 = sumBy(days, "one_errors") + sumBy(days, "guard_errors");
+  const activeDays = days.filter((row) => valueFor(row, "one") + valueFor(row, "guard") > 0).length;
+  const since = history.tracking_since
+    ? `長期の集計は ${history.tracking_since} から記録しています（日別は約400日保存）。`
+    : "長期の集計はまだありません。BOTが使われると日ごとに記録されます。";
+  return `
+    <p class="notice">ⓘ ${escapeHtml(since)} 日付は日本時間です。</p>
+    <section class="kpis">
+      ${kpi("コマンド (90日)", formatNumber(commands90), `直近30日 ${formatNumber(sumBy(last30, "one_commands") + sumBy(last30, "guard_commands"))}件`, "pink")}
+      ${kpi("ボタン等の操作 (90日)", formatNumber(interactions90), `直近30日 ${formatNumber(sumBy(last30, "one_interactions") + sumBy(last30, "guard_interactions"))}件`, "purple")}
+      ${kpi("エラー (90日)", formatNumber(errors90), `直近30日 ${formatNumber(sumBy(last30, "one_errors") + sumBy(last30, "guard_errors"))}件`, errors90 ? "danger" : "success")}
+      ${kpi("使われた日 (90日)", formatNumber(activeDays), `1日平均 ${formatNumber(activeDays ? Math.round((metric === "all" ? commands90 + interactions90 : commands90) / activeDays) : 0)}件`, "cyan")}
+      ${kpi("One VC接続 (90日)", formatDuration(sumBy(days, "one_voice_seconds")), `接続 ${formatNumber(sumBy(days, "one_voice_joins"))}回`, "amber")}
+    </section>
+    <section class="card">
+      <header class="card__header"><h2>日別の利用 <small>直近90日</small></h2>
+        <div class="card__tools">
+          <select class="input input--small" id="history-metric" data-filter="history-metric">
+            ${selectOptions([["all", "コマンド + 操作"], ["commands", "コマンドのみ"]], metric)}
+          </select>
+          ${legend()}
+        </div>
+      </header>
+      ${renderStackedBars(chartItems, (item) => shortDayLabel(item.date), 15)}
+    </section>
+    <section class="card">
+      <header class="card__header"><h2>月別の集計</h2></header>
+      ${months.length ? `
+        <div class="table-wrap">
+          <table class="table table--compact">
+            <thead><tr><th>月</th><th class="num">One コマンド</th><th class="num">One 操作</th><th class="num">Guard コマンド</th><th class="num">Guard 操作</th><th class="num">エラー</th><th class="num">VC接続時間</th><th>よく使われたもの</th></tr></thead>
+            <tbody>
+              ${months.map((month) => `
+                <tr>
+                  <td class="nowrap"><strong>${escapeHtml(monthLabel(month.month))}</strong></td>
+                  <td class="num">${formatNumber(month.one_commands)}</td>
+                  <td class="num">${formatNumber(month.one_interactions)}</td>
+                  <td class="num">${formatNumber(month.guard_commands)}</td>
+                  <td class="num">${formatNumber(month.guard_interactions)}</td>
+                  <td class="num ${(month.one_errors || 0) + (month.guard_errors || 0) ? "text-danger" : ""}">${formatNumber((month.one_errors || 0) + (month.guard_errors || 0))}</td>
+                  <td class="num nowrap">${escapeHtml(formatDuration(month.one_voice_seconds))}</td>
+                  <td>${(month.top || []).slice(0, 3).map((row) => `
+                    <span class="option"><span class="badge badge--${escapeHtml(row.bot)}">${escapeHtml(BOT_META[row.bot]?.short || row.bot)}</span>${escapeHtml(commandDisplayName(row))} ${formatNumber(row.count)}</span>`).join("") || "—"}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : `<p class="empty">まだ月ごとの記録がありません。</p>`}
+    </section>
+    ${months[0]?.top?.length ? `
+      <section class="card">
+        <header class="card__header"><h2>${escapeHtml(monthLabel(months[0].month))}によく使われたもの <small>上位${formatNumber(months[0].top.length)}件</small></h2></header>
+        ${renderMonthTop(months[0].top)}
+      </section>` : ""}
+  `;
+}
+
+function renderMonthTop(rows) {
+  const max = Math.max(1, ...rows.map((row) => row.count));
+  return `
+    <ol class="rank">
+      ${rows.map((row) => `
+        <li>
+          <span class="badge badge--${escapeHtml(row.bot)}">${escapeHtml(BOT_META[row.bot]?.short || row.bot)}</span>
+          <span class="rank__name">${escapeHtml(commandDisplayName(row))} <small class="muted">${escapeHtml(KIND_LABELS[row.kind] || row.kind || "")}</small></span>
+          <span class="rank__bar"><span style="width:${(row.count / max) * 100}%"></span></span>
+          <span class="rank__count">${formatNumber(row.count)}</span>
+        </li>`).join("")}
+    </ol>
+  `;
 }
 
 // ---------------------------------------------------------------- voice tab
@@ -1238,6 +1408,7 @@ function applyFilter(filter, value) {
     case "guard-type": state.guardFilters.type = value; break;
     case "guard-guild": state.guardFilters.guild = value; break;
     case "voice-history": state.voiceHistoryFilter = value; break;
+    case "history-metric": state.historyMetric = value; break;
     default: return;
   }
   render();
