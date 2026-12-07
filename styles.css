@@ -12656,3 +12656,176 @@ html[data-starfield="active"] body.body--light::before {
   color: var(--muted);
   font-size: var(--fs-xs);
 }
+
+
+/* === 2026-12 Modular Dashboard Upgrades === */
+.upgrade-panel {
+  margin-top: 18px;
+}
+
+.upgrade-details {
+  margin-top: 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  border-radius: var(--r-md, 12px);
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--surface-2, #1b1f38) 70%, transparent);
+}
+
+.upgrade-details > summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-size: var(--fs-sm);
+}
+
+.upgrade-details__body {
+  margin-top: 12px;
+}
+
+.upgrade-review-list {
+  display: grid;
+  gap: 12px;
+}
+
+.upgrade-review-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.upgrade-ops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.upgrade-health-score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.upgrade-health-score strong {
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--text-strong);
+}
+
+.upgrade-health-list {
+  margin: 6px 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-xs);
+}
+
+.upgrade-badge--danger {
+  background: color-mix(in srgb, #ff6f91 22%, transparent);
+  color: #ff9cb3;
+  border-color: color-mix(in srgb, #ff6f91 48%, transparent);
+}
+
+.upgrade-danger-btn {
+  color: #ff9cb3;
+  border-color: color-mix(in srgb, #ff6f91 40%, transparent);
+}
+
+.upgrade-playlist-bar {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: var(--r-md, 12px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  background: color-mix(in srgb, var(--surface-2, #1b1f38) 65%, transparent);
+}
+
+.upgrade-playlist-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.upgrade-playlist-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.upgrade-playlist-chip.is-active {
+  background: color-mix(in srgb, var(--accent, #7c8cff) 26%, transparent);
+  border-color: var(--accent, #7c8cff);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.upgrade-playlist-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.upgrade-inline-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.upgrade-inline-group input,
+.upgrade-inline-group select {
+  min-width: 150px;
+  max-width: 220px;
+}
+
+.upgrade-shared-list {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+}
+
+.upgrade-shared-items {
+  display: grid;
+  gap: 6px;
+}
+
+.upgrade-shared-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm, 8px);
+  background: color-mix(in srgb, var(--surface-1, #14172b) 70%, transparent);
+}
+
+.upgrade-shared-item small {
+  display: block;
+  color: var(--muted);
+}
+
+.upgrade-reorder-btns {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.upgrade-reorder-btn {
+  padding: 2px 7px;
+  min-height: 24px;
+  font-size: 11px;
+}

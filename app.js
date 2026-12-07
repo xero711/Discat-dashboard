@@ -143,6 +143,7 @@ const AUDIT_FIELD_LABELS = {
   message: "メッセージ",
   global_chat_channel_id: "グローバルチャット",
   fortune_channel_id: "おみくじチャンネル",
+  lofi_bgm: "Lo-Fi BGM設定",
   sticky_messages: "固定メッセージ",
   vc_notification: "VC通知",
   bump_rank: "Bump/Upランク",
@@ -382,6 +383,15 @@ const SETTINGS_PAGES = [
     view: "features",
   },
   {
+    id: "lofi-bgm",
+    label: "Lo-Fi BGM",
+    eyebrow: "通話BGM",
+    description: "既定音量・タイマー・プリセット",
+    help: "/lofi_bgm の既定音量、スリープタイマー、ポモドーロタイマー、カスタムプリセットを管理します。",
+    icon: "music",
+    view: "features",
+  },
+  {
     id: "operator-notices",
     label: "運営からのお知らせ",
     description: "Discatからの更新・メンテナンスのお知らせの受信と通知先を設定します。",
@@ -532,6 +542,7 @@ const GUARD_SAMPLE_EVENTS = [
 
 const GUARD_DUPLICATE_ACTIONS = [
   { id: "notify", label: "通知のみ" },
+  { id: "review", label: "保留（管理者承認待ち・おすすめ）" },
   { id: "kick", label: "キック" },
   { id: "ban", label: "BAN" },
 ];
@@ -4278,13 +4289,41 @@ function normalizeFeatureSettings(featureSettings) {
     temporary_voice: normalizeTemporaryVoiceSettings(featureSettings?.temporary_voice),
     ticket: normalizeTicketSettings(featureSettings?.ticket),
     role_panel: normalizeRolePanelSettings(featureSettings?.role_panel),
+    lofi_bgm: typeof window !== "undefined" && window.DiscatUpgrades
+      ? window.DiscatUpgrades.normalizeLofiBgmSettings(featureSettings?.lofi_bgm)
+      : (featureSettings?.lofi_bgm ?? null),
   };
 }
 
 function normalizePlaylist(playlist) {
+  const tracks = Array.isArray(playlist?.tracks) ? playlist.tracks.map(normalizePlaylistTrack) : [];
+  const activePlaylistId = String(playlist?.active_playlist_id ?? "default").trim() || "default";
+  const playlists = Array.isArray(playlist?.playlists) && playlist.playlists.length > 0
+    ? playlist.playlists.map((item) => ({
+        id: String(item?.id ?? "default"),
+        name: String(item?.name ?? "マイプレイリスト"),
+        shared_guild_ids: Array.isArray(item?.shared_guild_ids) ? item.shared_guild_ids.map((gid) => String(gid)) : [],
+        track_count: Number.isFinite(Number(item?.track_count))
+          ? Number(item.track_count)
+          : (Array.isArray(item?.tracks) ? item.tracks.length : 0),
+        tracks: Array.isArray(item?.tracks) ? item.tracks.map(normalizePlaylistTrack) : [],
+        created_at: item?.created_at ?? null,
+        updated_at: item?.updated_at ?? null,
+      }))
+    : [{
+        id: activePlaylistId,
+        name: "マイプレイリスト",
+        shared_guild_ids: [],
+        track_count: tracks.length,
+        tracks,
+        created_at: null,
+        updated_at: playlist?.updated_at ?? null,
+      }];
   return {
     user_id: String(playlist?.user_id ?? state.user?.discord_user_id ?? ""),
-    tracks: Array.isArray(playlist?.tracks) ? playlist.tracks.map(normalizePlaylistTrack) : [],
+    active_playlist_id: activePlaylistId,
+    playlists,
+    tracks,
     updated_at: playlist?.updated_at ?? null,
     // Every playlist response carries freshly issued preview media tokens.
     received_at: playlist ? Date.now() : 0,
@@ -4430,10 +4469,39 @@ function normalizePlaylistTrack(track) {
 }
 
 function normalizeWelcomeMessageSettings(settings) {
-  return {
+  const base = {
     enabled: Boolean(settings?.enabled),
     channel_id: normalizeNullableString(settings?.channel_id) ?? "",
     message: String(settings?.message ?? "").trim(),
+  };
+  const richKeys = [
+    "use_embed",
+    "embed_title",
+    "embed_color",
+    "embed_footer",
+    "embed_thumbnail_avatar",
+    "embed_image_url",
+    "card_enabled",
+    "card_subtitle",
+    "auto_role_id",
+  ];
+  const hasRich = settings && typeof settings === "object" && richKeys.some((key) => key in settings);
+  if (!hasRich) {
+    return base;
+  }
+  const colorRaw = String(settings?.embed_color ?? "#5865F2").trim();
+  const embedColor = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw.toUpperCase() : "#5865F2";
+  return {
+    ...base,
+    use_embed: Boolean(settings?.use_embed),
+    embed_title: String(settings?.embed_title ?? "").trim().slice(0, 256),
+    embed_color: embedColor,
+    embed_footer: String(settings?.embed_footer ?? "").trim().slice(0, 200),
+    embed_thumbnail_avatar: settings?.embed_thumbnail_avatar !== false,
+    embed_image_url: String(settings?.embed_image_url ?? "").trim().slice(0, 500),
+    card_enabled: Boolean(settings?.card_enabled),
+    card_subtitle: String(settings?.card_subtitle ?? "").trim().slice(0, 120),
+    auto_role_id: normalizeNullableString(settings?.auto_role_id) ?? "",
   };
 }
 
@@ -4497,14 +4565,23 @@ function normalizeRolePanelOption(option) {
   return {
     emoji: String(option?.emoji ?? "").trim(),
     role_id: normalizeNullableString(option?.role_id) ?? "",
+    label: String(option?.label ?? "").trim().slice(0, 80),
   };
 }
 
 function normalizeRolePanelSettings(settings) {
+  const styleRaw = String(settings?.panel_style ?? "reaction").trim().toLowerCase();
+  const modeRaw = String(settings?.selection_mode ?? "multi").trim().toLowerCase();
+  const maxRaw = settings?.max_roles;
+  const maxNum = maxRaw === "" || maxRaw === null || maxRaw === undefined ? null : Math.trunc(Number(maxRaw));
   return {
     channel_id: normalizeNullableString(settings?.channel_id) ?? "",
     message_id: normalizeNullableString(settings?.message_id) ?? "",
     theme: String(settings?.theme ?? ROLE_PANEL_DEFAULT_THEME).trim() || ROLE_PANEL_DEFAULT_THEME,
+    panel_style: ["reaction", "button", "select"].includes(styleRaw) ? styleRaw : "reaction",
+    selection_mode: ["multi", "single"].includes(modeRaw) ? modeRaw : "multi",
+    max_roles: Number.isFinite(maxNum) && maxNum >= 1 && maxNum <= 25 ? maxNum : null,
+    description: String(settings?.description ?? "").trim().slice(0, 500),
     options: Array.isArray(settings?.options)
       ? settings.options.slice(0, ROLE_PANEL_MAX_OPTIONS).map(normalizeRolePanelOption)
       : [],
@@ -4603,18 +4680,41 @@ function comparableFeatureSettings(featureSettings) {
     temporary_voice: temporaryVoice,
     ticket,
     role_panel: rolePanel,
+    lofi_bgm: typeof window !== "undefined" && window.DiscatUpgrades
+      ? window.DiscatUpgrades.buildLofiBgmPatch(featureSettings.lofi_bgm)
+      : null,
   };
 }
 
 function comparableWelcomeMessageSettings(settings) {
   const normalized = normalizeWelcomeMessageSettings(settings);
-  if (!normalized.enabled && !normalized.channel_id && !normalized.message) {
+  const hasRich = "use_embed" in normalized;
+  const hasAny = Boolean(
+    normalized.enabled
+      || normalized.channel_id
+      || normalized.message
+      || (hasRich && (normalized.use_embed || normalized.embed_title || normalized.embed_footer || normalized.embed_image_url || normalized.card_enabled || normalized.card_subtitle || normalized.auto_role_id)),
+  );
+  if (!hasAny) {
     return null;
   }
   return {
     enabled: normalized.enabled,
     channel_id: normalizeNullableString(normalized.channel_id),
     message: normalized.message,
+    ...(hasRich
+      ? {
+          use_embed: Boolean(normalized.use_embed),
+          embed_title: normalized.embed_title || "",
+          embed_color: normalized.embed_color || "#5865F2",
+          embed_footer: normalized.embed_footer || "",
+          embed_thumbnail_avatar: normalized.embed_thumbnail_avatar !== false,
+          embed_image_url: normalized.embed_image_url || "",
+          card_enabled: Boolean(normalized.card_enabled),
+          card_subtitle: normalized.card_subtitle || "",
+          auto_role_id: normalizeNullableString(normalized.auto_role_id),
+        }
+      : {}),
   };
 }
 
@@ -4694,12 +4794,20 @@ function comparableRolePanelSettings(settings) {
   const normalized = normalizeRolePanelSettings(settings);
   const options = normalized.options
     .filter((option) => option.emoji && option.role_id)
-    .map((option) => ({ emoji: option.emoji, role_id: option.role_id }));
+    .map((option) => ({
+      emoji: option.emoji,
+      role_id: option.role_id,
+      ...(option.label ? { label: option.label } : {}),
+    }));
   const hasAnyValue = Boolean(
     normalized.channel_id
       || normalized.message_id
       || options.length
-      || normalized.theme !== ROLE_PANEL_DEFAULT_THEME,
+      || normalized.theme !== ROLE_PANEL_DEFAULT_THEME
+      || normalized.panel_style !== "reaction"
+      || normalized.selection_mode !== "multi"
+      || normalized.max_roles !== null
+      || normalized.description,
   );
   if (!hasAnyValue) {
     return null;
@@ -4708,6 +4816,10 @@ function comparableRolePanelSettings(settings) {
     channel_id: normalizeNullableString(normalized.channel_id),
     message_id: normalizeNullableString(normalized.message_id),
     theme: normalized.theme,
+    panel_style: normalized.panel_style,
+    selection_mode: normalized.selection_mode,
+    max_roles: normalized.max_roles,
+    description: normalized.description,
     options,
   };
 }
@@ -5450,6 +5562,13 @@ function buildFeatureSettingsPatch() {
       fortune_channel_id: normalizeNullableString(state.featureSettings.fortune_channel_id),
     };
   }
+  if (pageId === "lofi-bgm") {
+    return {
+      lofi_bgm: typeof window !== "undefined" && window.DiscatUpgrades
+        ? window.DiscatUpgrades.buildLofiBgmPatch(state.featureSettings.lofi_bgm)
+        : state.featureSettings.lofi_bgm,
+    };
+  }
   if (pageId === "sticky-message") {
     return {
       sticky_messages: state.featureSettings.sticky_messages
@@ -5490,15 +5609,40 @@ function buildFeatureSettingsPatch() {
 
 function buildWelcomeMessagePatch(settings) {
   const normalized = normalizeWelcomeMessageSettings(settings);
-  if (!normalized.enabled && !normalized.channel_id && !normalized.message) {
+  const hasRich = "use_embed" in normalized;
+  const hasRichValue = Boolean(
+    hasRich && (
+      normalized.use_embed
+      || normalized.embed_title
+      || normalized.embed_footer
+      || normalized.embed_image_url
+      || normalized.card_enabled
+      || normalized.card_subtitle
+      || normalized.auto_role_id
+    ),
+  );
+  if (!normalized.enabled && !normalized.channel_id && !normalized.message && !hasRichValue) {
     return null;
   }
-  const canEnable = Boolean(normalized.channel_id && normalized.message);
-  return {
+  const hasBody = Boolean(normalized.message || (hasRich && ((normalized.use_embed && normalized.embed_title) || normalized.card_enabled)));
+  const canEnable = Boolean(normalized.channel_id && hasBody);
+  const patch = {
     enabled: Boolean(normalized.enabled && canEnable),
     channel_id: normalized.channel_id || null,
     message: normalized.message,
   };
+  if (hasRich) {
+    patch.use_embed = Boolean(normalized.use_embed);
+    patch.embed_title = normalized.embed_title || "";
+    patch.embed_color = normalized.embed_color || "#5865F2";
+    patch.embed_footer = normalized.embed_footer || "";
+    patch.embed_thumbnail_avatar = normalized.embed_thumbnail_avatar !== false;
+    patch.embed_image_url = normalized.embed_image_url || "";
+    patch.card_enabled = Boolean(normalized.card_enabled);
+    patch.card_subtitle = normalized.card_subtitle || "";
+    patch.auto_role_id = normalized.auto_role_id || null;
+  }
+  return patch;
 }
 
 function buildVcNotificationPatch(settings) {
@@ -5580,12 +5724,20 @@ function buildRolePanelPatch(settings) {
   const normalized = normalizeRolePanelSettings(settings);
   const options = normalized.options
     .filter((option) => option.emoji && option.role_id)
-    .map((option) => ({ emoji: option.emoji, role_id: option.role_id }));
+    .map((option) => ({
+      emoji: option.emoji,
+      role_id: option.role_id,
+      ...(option.label ? { label: option.label } : {}),
+    }));
   const hasAnyValue = Boolean(
     normalized.channel_id
       || normalized.message_id
       || options.length
-      || normalized.theme !== ROLE_PANEL_DEFAULT_THEME,
+      || normalized.theme !== ROLE_PANEL_DEFAULT_THEME
+      || normalized.panel_style !== "reaction"
+      || normalized.selection_mode !== "multi"
+      || normalized.max_roles !== null
+      || normalized.description,
   );
   if (!hasAnyValue) {
     return null;
@@ -5594,6 +5746,10 @@ function buildRolePanelPatch(settings) {
     channel_id: normalized.channel_id || null,
     message_id: normalized.message_id || null,
     theme: normalized.theme,
+    panel_style: normalized.panel_style,
+    selection_mode: normalized.selection_mode,
+    max_roles: normalized.selection_mode === "single" ? null : normalized.max_roles,
+    description: normalized.description,
     options,
   };
 }
@@ -7683,7 +7839,7 @@ function evaluateRolePanelStep(value) {
   if (settings.channel_id || optionCount > 0) {
     return { status: "partial", reason: "送信先チャンネルと、絵文字とロールの組み合わせ（1件以上）がそろうとパネルを送信できます。" };
   }
-  return { status: "todo", reason: "メンバーがリアクションでロールを付け外しできるパネルを作れます。" };
+  return { status: "todo", reason: "メンバーがリアクション・ボタン・セレクトメニューでロールを付け外しできるパネルを作れます。" };
 }
 
 function evaluateVcNotificationStep(value) {
@@ -7796,6 +7952,29 @@ function guardNextStepsModel() {
       ...definition.evaluate(guild.id),
     };
   });
+  const liveOps = state.upgrades?.guardOpsByGuild?.[guild.id];
+  const liveReport = liveOps?.report;
+  if (liveReport && typeof liveReport === "object") {
+    const criticals = Array.isArray(liveReport.criticals) ? liveReport.criticals : [];
+    const warnings = Array.isArray(liveReport.warnings) ? liveReport.warnings : [];
+    if (criticals.length > 0) {
+      items.unshift({
+        id: "security",
+        label: "実権限診断（要対応）",
+        icon: "alert",
+        status: "partial",
+        reason: `実状態ヘルスチェック（${liveReport.score ?? "-"}/100）: ${criticals[0]}`,
+      });
+    } else if (warnings.length > 0) {
+      items.push({
+        id: "security",
+        label: "実権限診断",
+        icon: "shield",
+        status: "optional",
+        reason: `実状態ヘルスチェック（${liveReport.score ?? "-"}/100）: ${warnings[0]}`,
+      });
+    }
+  }
   return { ...base, status: "ready", items };
 }
 
@@ -10657,6 +10836,7 @@ function renderGuardSecurity() {
       </form>
       ${state.guard.verificationOptionsError ? `<p class="guard-inline-hint">チャンネルとロール候補を読み込めませんでした: ${escapeHtml(state.guard.verificationOptionsError)}</p>` : ""}
     </section>
+    ${window.DiscatUpgrades?.renderGuardSecurityOpsSection?.({ state, selectedGuild, icon, escapeHtml, escapeAttribute, formatDateTime }) ?? ""}
   `;
 }
 
@@ -11028,6 +11208,7 @@ function renderGuardVerification() {
       </form>
       ${state.guard.verificationOptionsError ? `<p class="guard-inline-hint">チャンネルとロール候補を読み込めませんでした: ${escapeHtml(state.guard.verificationOptionsError)}</p>` : ""}
     </section>
+    ${window.DiscatUpgrades?.renderGuardVerificationReviewSection?.({ state, selectedGuild, icon, escapeHtml, escapeAttribute, formatDateTime }) ?? ""}
   `;
 }
 
@@ -14997,6 +15178,7 @@ function renderPlaylistPanel(playlist) {
           </button>
         </div>
       </div>
+      ${window.DiscatUpgrades?.renderMultiPlaylistBar?.({ state, playlist, icon, escapeHtml, escapeAttribute }) ?? ""}
       ${renderPlaylistSpotlight(tracks)}
       <form class="playlist-url-form" data-playlist-url-form>
         <label class="field playlist-url-form__field">
@@ -15023,7 +15205,7 @@ function renderPlaylistPanel(playlist) {
       <div class="playlist-track-list">
         ${
           tracks.length
-            ? tracks.map(renderPlaylistTrack).join("")
+            ? tracks.map((track, index) => renderPlaylistTrack(track, { index, total: tracks.length })).join("")
             : `<div class="empty-state">登録曲はまだありません。曲名検索、音楽サービスのプレイリストURL、音声ファイルの一括アップロードで追加できます。</div>`
         }
       </div>
@@ -15148,7 +15330,13 @@ function renderPlaylistTrack(track, options = {}) {
       ${
         readonly
           ? ""
-          : `<button class="icon-button icon-button--ghost playlist-track-row__remove" type="button" data-action="playlist-delete-track" data-track-id="${escapedTrackId}" title="削除" ${state.playlistSaving ? "disabled" : ""}>
+          : `${window.DiscatUpgrades?.renderPlaylistReorderButtons?.({
+              trackId: track.id,
+              index: options.index,
+              total: options.total ?? 0,
+              disabled: state.playlistSaving,
+              escapeAttribute,
+            }) ?? ""}<button class="icon-button icon-button--ghost playlist-track-row__remove" type="button" data-action="playlist-delete-track" data-track-id="${escapedTrackId}" title="削除" ${state.playlistSaving ? "disabled" : ""}>
               ${icon("trash")}
             </button>`
       }
@@ -15715,8 +15903,8 @@ function renderFeatureSettingsForm() {
   const page = activeSettingsPage();
   const content = {
     "operator-notices": () => renderOperatorNoticeFields(state.featureSettings.operator_notices, textChannels, "one"),
-    "welcome-message": () => renderWelcomeMessageSettings(textChannels),
-    "leave-message": () => renderWelcomeMessageSettings(textChannels, true),
+    "welcome-message": () => renderWelcomeMessageSettings(textChannels, false, roles),
+    "leave-message": () => renderWelcomeMessageSettings(textChannels, true, roles),
     "sticky-message": () => renderStickyMessageSettings(textChannels),
     "vc-notification": () => renderVcNotificationSettings(textChannels, roles),
     "temporary-vc": () => renderTemporaryVoiceSettings(voiceChannels, categories),
@@ -15725,6 +15913,16 @@ function renderFeatureSettingsForm() {
     "server-rank": () => renderServerRankSettings(textChannels),
     "bump-rank": () => renderBumpRankSettings(textChannels, roles),
     "fortune": () => renderFortuneSettings(textChannels),
+    "lofi-bgm": () =>
+      window.DiscatUpgrades?.renderLofiBgmSettings?.({
+        state,
+        textChannels,
+        optionsLoading: selectedGuildCanConfigure() && !state.ttsOptions,
+        icon,
+        escapeHtml,
+        escapeAttribute,
+        renderPersistentOptionListAttributes,
+      }) ?? "",
   }[page.id]?.() ?? renderGlobalChatSettings(textChannels);
 
   return `
@@ -15737,12 +15935,23 @@ function renderFeatureSettingsForm() {
   `;
 }
 
-function renderWelcomeMessageSettings(textChannels, isLeave = false) {
+function renderWelcomeMessageSettings(textChannels, isLeave = false, roles = []) {
   const settings = normalizeWelcomeMessageSettings(state.featureSettings[isLeave ? "leave_message" : "welcome_message"]);
   const title = isLeave ? "退出メッセージ" : "歓迎メッセージ";
   const messageLabel = isLeave ? "退出メッセージ" : "ようこそメッセージ";
   const selectedChannel = textChannels.find((channel) => channel.id === settings.channel_id);
-  const enabled = Boolean(settings.enabled && settings.channel_id && settings.message);
+  const hasBody = Boolean(settings.message || (settings.use_embed && settings.embed_title) || settings.card_enabled);
+  const enabled = Boolean(settings.enabled && settings.channel_id && hasBody);
+  const richHtml = typeof window !== "undefined" && window.DiscatUpgrades?.renderWelcomeRichFields
+    ? window.DiscatUpgrades.renderWelcomeRichFields({
+        settings,
+        isLeave,
+        roles,
+        optionsLoading: selectedGuildCanConfigure() && !state.ttsOptions,
+        escapeHtml,
+        escapeAttribute,
+      })
+    : "";
   return `
     <section class="feature-card" aria-label="${title}" data-welcome-message-card>
       <div class="feature-card__header">
@@ -15775,6 +15984,7 @@ function renderWelcomeMessageSettings(textChannels, isLeave = false) {
           <strong data-welcome-message-summary>${enabled && selectedChannel ? `#${escapeHtml(selectedChannel.name)} へ送信` : "未設定"}</strong>
         </div>
       </div>
+      ${richHtml}
     </section>
   `;
 }
@@ -16171,6 +16381,7 @@ function renderRolePanelSettings(textChannels, roles) {
           <span>パネルタイトル（テーマ）</span>
           <input type="text" maxlength="100" value="${escapeAttribute(settings.theme)}" data-role-panel-field="theme" />
         </label>
+        ${window.DiscatUpgrades?.renderRolePanelStyleFields?.({ settings, optionsLoading, escapeHtml, escapeAttribute }) ?? ""}
         <div class="field feature-summary feature-summary--wide">
           <span>現在の設定</span>
           <strong>${channel ? `#${escapeHtml(channel.name)}` : "送信先未設定"} / ${configuredOptions.length}件のロール</strong>
@@ -16192,7 +16403,13 @@ function renderRolePanelSettings(textChannels, roles) {
         </div>
       </div>
       <div class="settings-panel__footer">
-        ${icon("info")}<span>ユーザーのリアクションはすぐに削除され、各絵文字はBotのリアクション1件だけが残ります。同じ絵文字をもう一度押すとロールを剥がし、結果メッセージはこのチャンネルに10秒間だけ表示されます。</span>
+        ${icon("info")}<span>${
+          settings.panel_style === "button"
+            ? "ボタンを押すと本人にだけ見える通知でロールを付与・解除します。Bot再起動後もそのまま動作します。"
+            : settings.panel_style === "select"
+              ? "ドロップダウンメニューからまとめてロールを付け外しできます。Bot再起動後もそのまま動作します。"
+              : "ユーザーのリアクションはすぐに削除され、各絵文字はBotのリアクション1件だけが残ります。同じ絵文字をもう一度押すとロールを剥がし、結果メッセージはこのチャンネルに10秒間だけ表示されます。"
+        }</span>
       </div>
       <div class="feature-card__actions">
         ${
@@ -16221,6 +16438,10 @@ function renderRolePanelOption(option, index, roles, optionsLoading) {
           <option value="">未設定</option>
           ${roles.map((role) => `<option value="${escapeAttribute(role.id)}" ${role.id === option.role_id ? "selected" : ""} ${role.managed ? "disabled" : ""}>@${escapeHtml(role.name)}${role.managed ? "（管理ロール）" : ""}</option>`).join("")}
         </select>
+      </label>
+      <label class="field dictionary-row__field">
+        <span>表示ラベル（任意・ボタン/メニュー用）</span>
+        <input type="text" maxlength="80" value="${escapeAttribute(option.label || "")}" placeholder="空欄ならロール名" data-role-panel-option-index="${index}" data-role-panel-option-field="label" ${optionsLoading ? "disabled" : ""} />
       </label>
       <button class="icon-button icon-button--ghost dictionary-row__remove" type="button" data-action="remove-role-panel-option" data-index="${index}" title="削除" ${optionsLoading ? "disabled" : ""}>
         ${icon("trash")}
@@ -18341,6 +18562,8 @@ function handleClick(event) {
       };
       updateDirtyState("features");
       render();
+    } else if (window.DiscatUpgrades?.handleAction?.(action, actionEl, getUpgradesContext())) {
+      return;
     }
     return;
   }
@@ -18502,6 +18725,8 @@ function handleChange(event) {
     void uploadPlaylistFiles(files);
   } else if ("playlistSeek" in target.dataset) {
     handlePlaylistSeekInput(target);
+  } else {
+    window.DiscatUpgrades?.handleFieldUpdate?.(target, getUpgradesContext(), { renderAfter: true });
   }
 }
 
@@ -18615,7 +18840,10 @@ function handleInput(event) {
 
   if (target.dataset.settingsField) {
     updateSettingsField(target, { renderAfter: false });
+    return;
   }
+
+  window.DiscatUpgrades?.handleFieldUpdate?.(target, getUpgradesContext(), { renderAfter: false });
 }
 
 function handleFocusIn(event) {
@@ -18916,7 +19144,11 @@ function updateRolePanelField(target, options = { renderAfter: true }) {
   const current = normalizeRolePanelSettings(state.featureSettings.role_panel);
   const value = field === "theme"
     ? String(target.value ?? "").slice(0, 100)
-    : target.value;
+    : field === "description"
+      ? String(target.value ?? "").slice(0, 500)
+      : field === "max_roles"
+        ? (String(target.value ?? "").trim() === "" ? null : clampInteger(target.value, 1, 25))
+        : target.value;
   state.featureSettings.role_panel = {
     ...current,
     [field]: value,
@@ -18937,7 +19169,11 @@ function updateRolePanelOptionField(target, options = { renderAfter: true }) {
   if (!Number.isInteger(index) || !field || !current.options[index]) {
     return;
   }
-  const value = field === "emoji" ? String(target.value ?? "").slice(0, 100) : target.value;
+  const value = field === "emoji"
+    ? String(target.value ?? "").slice(0, 100)
+    : field === "label"
+      ? String(target.value ?? "").slice(0, 80)
+      : target.value;
   state.featureSettings.role_panel = {
     ...current,
     options: current.options.map((option, optionIndex) =>
@@ -19322,6 +19558,32 @@ function readInitialTheme() {
   }
 }
 
+function getUpgradesContext() {
+  return {
+    state,
+    request,
+    guardFetchJson,
+    guardApiUrl,
+    normalizePlaylist,
+    updateDirtyState,
+    render,
+    guardVerificationSelectedGuild,
+    guardSecuritySelectedGuild,
+    syncSavedGuardSecurity(guildId, rawSettings) {
+      const normalized = normalizeGuardSecuritySettings([rawSettings])[0];
+      if (!normalized) return;
+      state.guard.securitySettings = [
+        ...state.guard.securitySettings.filter((item) => item.guild_id !== guildId),
+        normalized,
+      ];
+      if (state.guard.securityForm.guild_id === guildId) {
+        rememberSavedGuardSecurityForm(normalized);
+      }
+      invalidateAuditLogs("guard", guildId);
+    },
+  };
+}
+
 function saveThemePreference(theme) {
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme === "light" ? "light" : "dark");
@@ -19332,7 +19594,7 @@ function saveThemePreference(theme) {
 
 const ONE_NAV_GROUPS = [
   { id: "chat", label: "あいさつ・チャット", ids: ["welcome-message", "leave-message", "global-chat", "sticky-message"] },
-  { id: "voice", label: "ボイス・読み上げ", ids: ["tts", "vc-notification", "temporary-vc"] },
+  { id: "voice", label: "ボイス・読み上げ", ids: ["tts", "lofi-bgm", "vc-notification", "temporary-vc"] },
   { id: "community", label: "交流・コミュニティ", ids: ["ticket", "role-panel", "server-rank", "bump-rank", "fortune"] },
   { id: "manage", label: "お知らせ・管理", ids: ["operator-notices", "audit-log", "admin"] },
 ];
@@ -19405,6 +19667,9 @@ function oneNavFeatureStatus(pageId) {
   }
   if (pageId === "fortune") {
     // /fortune is always usable; a channel only narrows where.
+    return "on";
+  }
+  if (pageId === "lofi-bgm") {
     return "on";
   }
   if (pageId === "sticky-message") {
