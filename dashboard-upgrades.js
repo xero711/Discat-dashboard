@@ -47,13 +47,7 @@
         guardReviewMessage: "",
         guardReviewNotes: {},
         guardOpsByGuild: {},
-        guardOpsLoading: false,
-        guardOpsBusy: "",
-        guardOpsError: "",
-        guardOpsMessage: "",
-        guardLockdownReason: "",
-        guardLockdownChannelId: "",
-        guardSetupDryRun: true,
+        guardOpsDrafts: Object.create(null),
         playlistNewName: "",
         playlistRenameDraft: "",
         playlistShareGuildId: "",
@@ -387,11 +381,28 @@
     `;
   }
 
-  function renderGuardSecurityOpsSection({ state, selectedGuild, icon, escapeHtml, escapeAttribute, formatDateTime }) {
-    const up = ensureRuntimeStore(state);
+  function guardOpsDraft(store, guildId) {
+    store.guardOpsDrafts ??= Object.create(null);
+    return store.guardOpsDrafts[guildId] ??= {
+      guardOpsBusy: "", guardOpsLoading: false, guardOpsError: "", guardOpsMessage: "",
+      guardLockdownChannelId: "", guardLockdownReason: "", guardSetupDryRun: true,
+    };
+  }
+
+  function guardLockdownTarget(guild, channelId) {
+    if (channelId === "all") return { label: "全テキストチャンネル", ids: [] };
+    const channel = guild?.text_channels?.find((item) => item.id === channelId);
+    if (!channel || !/^[1-9]\d{14,19}$/.test(channelId)) return null;
+    return { label: `#${channel.name} (${channelId})`, ids: [channelId] };
+  }
+
+  function renderGuardSecurityOpsSection({ state, selectedGuild, icon, escapeHtml, escapeAttribute, formatDateTime, setupBlocked = "" }) {
+    const store = ensureRuntimeStore(state);
     const guildId = String(selectedGuild?.id || "");
+    const up = guardOpsDraft(store, guildId);
+    const target = guardLockdownTarget(selectedGuild, up.guardLockdownChannelId);
     const apiConnected = state.guard?.source === "api" && Boolean(guildId);
-    const ops = guildId ? up.guardOpsByGuild[guildId] : null;
+    const ops = guildId ? store.guardOpsByGuild[guildId] : null;
     const report = ops?.report || null;
     const lockdown = ops?.lockdown || null;
     const backup = ops?.backup || null;
@@ -399,7 +410,7 @@
     const busy = Boolean(up.guardOpsBusy || up.guardOpsLoading);
 
     return `
-      <section class="settings-panel guard-verification-panel upgrade-panel" id="guard-security-operations">
+      <section class="settings-panel guard-verification-panel upgrade-panel" id="guard-security-operations" data-ops-guild="${escapeAttribute(guildId)}">
         <div class="settings-panel__header">
           <div class="panel-heading">${icon("activity")}<h2>診断・緊急操作・バックアップ</h2></div>
           <div class="settings-panel__header-actions">
@@ -409,7 +420,7 @@
             </button>
           </div>
         </div>
-        <p class="guard-inline-hint">Discord側の <code>/healthcheck</code>・<code>/lockdown</code>・<code>/unlock</code>・<code>/backup</code>・<code>/restore</code>・<code>/setup</code> をダッシュボードから直接実行できます。</p>
+        <p class="guard-inline-hint">操作対象：<strong>${escapeHtml(selectedGuild?.name || "未選択")}</strong>（${escapeHtml(guildId)}）。緊急操作・構成復元・セットアップは保存ボタンを押さずに実行されます。</p>
         ${up.guardOpsError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(up.guardOpsError)}</span></p>` : ""}
         ${up.guardOpsMessage ? `<p class="status-banner">${icon("shield")}<span>${escapeHtml(up.guardOpsMessage)}</span></p>` : ""}
 
@@ -437,14 +448,15 @@
             <div class="feature-card__header">
               <div class="panel-heading">${icon("lock")}<h3>緊急ロックダウン</h3></div>
               <span class="feature-status ${lockdown?.active ? "upgrade-badge--danger" : ""}">
-                ${lockdown ? (lockdown.active ? `ロック中 (${lockdown.locked_count}ch)` : "通常") : "未取得"}
+                ${lockdown ? (lockdown.active ? `ロック中 (${escapeHtml(String(lockdown.locked_count))}ch)` : "通常") : "未取得"}
               </span>
             </div>
             <div class="upgrade-ops-fields">
               <label class="field">
                 <span>対象チャンネル</span>
                 <select data-upgrade-field="guardLockdownChannelId" ${!apiConnected || busy ? "disabled" : ""}>
-                  <option value="">全テキストチャンネル</option>
+                  <option value="" ${!target ? "selected" : ""}>対象を選択してください</option>
+                  <option value="all" ${up.guardLockdownChannelId === "all" ? "selected" : ""}>全テキストチャンネル</option>
                   ${channels.map((ch) => `<option value="${escapeAttribute(ch.id)}" ${ch.id === up.guardLockdownChannelId ? "selected" : ""}>#${escapeHtml(ch.name)}</option>`).join("")}
                 </select>
               </label>
@@ -454,10 +466,10 @@
               </label>
             </div>
             <div class="feature-card__actions">
-              <button class="icon-button icon-button--ghost upgrade-danger-btn" type="button" data-action="guard-lockdown" data-mode="lock" ${!apiConnected || busy ? "disabled" : ""}>
+              <button class="icon-button icon-button--ghost upgrade-danger-btn" type="button" data-action="guard-lockdown" data-mode="lock" ${!apiConnected || busy || !target ? "disabled" : ""}>
                 <span>${up.guardOpsBusy === "lock" ? "実行中..." : "送信をロック"}</span>
               </button>
-              <button class="icon-button icon-button--primary" type="button" data-action="guard-lockdown" data-mode="unlock" ${!apiConnected || busy ? "disabled" : ""}>
+              <button class="icon-button icon-button--primary" type="button" data-action="guard-lockdown" data-mode="unlock" ${!apiConnected || busy || !target ? "disabled" : ""}>
                 <span>${up.guardOpsBusy === "unlock" ? "解除中..." : "ロック解除（原状回復）"}</span>
               </button>
             </div>
@@ -470,8 +482,8 @@
             </div>
             ${
               backup
-                ? `<p class="guard-inline-hint">最終保存: ${escapeHtml(formatDateTime ? formatDateTime(backup.saved_at || backup.created_at) : String(backup.saved_at || backup.created_at || ""))}<br/>ロール ${backup.role_count} / カテゴリ ${backup.category_count} / チャンネル ${backup.channel_count}</p>`
-                : `<p class="guard-inline-hint">ロール・カテゴリ・チャンネル・権限の軽量スナップショットを作成し、削除された項目だけを安全に復元できます。</p>`
+                ? `<p class="guard-inline-hint">最終保存: ${escapeHtml(formatDateTime ? formatDateTime(backup.saved_at || backup.created_at) : String(backup.saved_at || backup.created_at || ""))}<br/>ロール ${escapeHtml(String(backup.role_count ?? 0))} / カテゴリ ${escapeHtml(String(backup.category_count ?? 0))} / チャンネル ${escapeHtml(String(backup.channel_count ?? 0))}</p>`
+                : `<p class="guard-inline-hint">ロール・カテゴリ・チャンネル・権限の軽量スナップショットを作成し、欠損項目の再作成を試みます。復元後は権限と構成をご確認ください。</p>`
             }
             <div class="feature-card__actions">
               <button class="icon-button icon-button--primary" type="button" data-action="guard-backup-create" ${!apiConnected || busy ? "disabled" : ""}>
@@ -491,10 +503,11 @@
               <input type="checkbox" data-upgrade-field="guardSetupDryRun" ${up.guardSetupDryRun ? "checked" : ""} ${busy ? "disabled" : ""} />
               <span>24時間お試しモード（警告ログのみ）で開始</span>
             </label>
+            ${setupBlocked ? `<p class="guard-inline-hint">${escapeHtml(setupBlocked)}</p>` : ""}
             <div class="feature-card__actions">
-              <button class="icon-button icon-button--ghost" type="button" data-action="guard-run-setup" data-preset="light" ${!apiConnected || busy ? "disabled" : ""}><span>ゆるめ適用</span></button>
-              <button class="icon-button icon-button--primary" type="button" data-action="guard-run-setup" data-preset="balanced" ${!apiConnected || busy ? "disabled" : ""}><span>標準適用</span></button>
-              <button class="icon-button icon-button--ghost" type="button" data-action="guard-run-setup" data-preset="strict" ${!apiConnected || busy ? "disabled" : ""}><span>厳しめ適用</span></button>
+              <button class="icon-button icon-button--ghost" type="button" data-action="guard-run-setup" data-preset="light" ${!apiConnected || busy || setupBlocked ? "disabled" : ""}><span>ゆるめ適用</span></button>
+              <button class="icon-button icon-button--primary" type="button" data-action="guard-run-setup" data-preset="balanced" ${!apiConnected || busy || setupBlocked ? "disabled" : ""}><span>標準適用</span></button>
+              <button class="icon-button icon-button--ghost" type="button" data-action="guard-run-setup" data-preset="strict" ${!apiConnected || busy || setupBlocked ? "disabled" : ""}><span>厳しめ適用</span></button>
             </div>
           </article>
         </div>
@@ -635,7 +648,17 @@
     const up = ensureRuntimeStore(state);
     if (target.dataset.upgradeField) {
       const key = target.dataset.upgradeField;
-      up[key] = target instanceof HTMLInputElement && target.type === "checkbox" ? target.checked : target.value;
+      if (["guardLockdownReason", "guardLockdownChannelId", "guardSetupDryRun"].includes(key)) {
+        const gid = String(ctx.guardSecuritySelectedGuild?.()?.id || "");
+        if (!gid || target.closest("[data-ops-guild]")?.dataset.opsGuild !== gid) return true;
+        const draft = guardOpsDraft(up, gid);
+        if (draft.guardOpsBusy) return true;
+        draft[key] = key === "guardSetupDryRun" ? target.checked : target.value;
+      } else if (["playlistNewName", "playlistRenameDraft", "playlistShareGuildId"].includes(key)) {
+        up[key] = target.value;
+      } else {
+        return false;
+      }
       if (renderAfter) render();
       return true;
     }
@@ -689,6 +712,84 @@
       return true;
     }
     return false;
+  }
+
+  async function runGuardOperation(action, el, ctx, store) {
+    const { state, guardFetchJson, guardApiUrl, render } = ctx;
+    const guild = ctx.guardSecuritySelectedGuild?.();
+    const gid = String(guild?.id || "");
+    if (!gid || state.guard?.source !== "api" || el.closest("[data-ops-guild]")?.dataset.opsGuild !== gid) return;
+    const draft = guardOpsDraft(store, gid);
+    if (draft.guardOpsBusy) return;
+    const subject = `${guild.name} (${gid})`;
+    const post = (path, extra = {}) => guardFetchJson(guardApiUrl("/security/" + path), {
+      method: "POST", body: JSON.stringify({ guild_id: gid, ...extra }),
+    });
+    const start = (busy) => {
+      draft.guardOpsBusy = busy;
+      draft.guardOpsLoading = busy === "health";
+      draft.guardOpsError = "";
+      draft.guardOpsMessage = "";
+      render();
+    };
+    try {
+      if (action === "guard-run-healthcheck") {
+        start("health");
+        const data = await guardFetchJson(guardApiUrl(`/security/healthcheck?guild_id=${encodeURIComponent(gid)}`));
+        store.guardOpsByGuild[gid] = data;
+        draft.guardOpsMessage = `診断完了: ${data?.report?.score ?? "-"}/100（評価 ${data?.report?.grade ?? "-"}）`;
+      } else if (action === "guard-lockdown") {
+        const mode = el.dataset.mode;
+        const target = guardLockdownTarget(guild, draft.guardLockdownChannelId);
+        if (!target || !["lock", "unlock"].includes(mode)) {
+          throw new Error("現在のサーバーで対象チャンネルを選び直してください。");
+        }
+        const verb = mode === "lock" ? "送信をロック" : "ロック前の権限に復元";
+        if (!window.confirm(`${subject}\n${target.label} の${verb}しますか？`)) return;
+        start(mode);
+        const data = await post("lockdown", {
+          mode, channel_ids: target.ids, all_channels: target.ids.length === 0,
+          reason: draft.guardLockdownReason.trim() || "Webダッシュボードからの緊急操作",
+        });
+        if (!data?.stats) throw new Error("操作結果を確認できません。実状態を診断してください。");
+        store.guardOpsByGuild[gid] = { ...store.guardOpsByGuild[gid], lockdown: data.lockdown };
+        const n = mode === "lock" ? data.stats.locked : data.stats.unlocked;
+        draft.guardOpsMessage = `${target.label}：${mode === "lock" ? "ロック" : "復元"} ${n ?? 0}ch / 失敗 ${data.stats.failed ?? 0}ch`;
+      } else if (action === "guard-backup-create") {
+        if (!window.confirm(`${subject}\n現在の構成で最新のバックアップを更新しますか？`)) return;
+        start("backup");
+        const data = await post("backup");
+        if (!data?.backup) throw new Error("バックアップ結果を確認できません。");
+        store.guardOpsByGuild[gid] = { ...store.guardOpsByGuild[gid], backup: data.backup };
+        draft.guardOpsMessage = "サーバー構造バックアップを作成しました。";
+      } else if (action === "guard-backup-restore") {
+        if (!window.confirm(`${subject}\n最新バックアップから欠損したロール・カテゴリ・チャンネルの再作成を試みますか？`)) return;
+        start("restore");
+        const r = (await post("restore"))?.restored;
+        if (!r) throw new Error("復元件数を確認できません。構成と権限を確認してください。");
+        draft.guardOpsMessage = `再作成した件数：ロール ${r.roles_created ?? 0} / カテゴリ ${r.categories_created ?? 0} / チャンネル ${r.channels_created ?? 0}。失敗・スキップ件数は取得できません。構成と権限を確認してください。`;
+      } else if (action === "guard-run-setup") {
+        const preset = el.dataset.preset;
+        const blocked = ctx.guardSetupBlockedReason(gid);
+        if (blocked) throw new Error(blocked);
+        if (!["light", "balanced", "strict"].includes(preset)) throw new Error("プリセットを選び直してください。");
+        const hours = draft.guardSetupDryRun ? 24 : 0;
+        const policy = hours ? "24時間は監視のみ（削除なし）" : "実処置あり";
+        if (!window.confirm(`${subject}\n「${preset}」を即時適用しますか？ ${policy}。\n総合セキュリティ・荒らし対策・構成バックアップを更新し、通知先があればログ設定も変更します。`)) return;
+        start("setup");
+        delete store.guardOpsByGuild[gid];
+        if (await ctx.applyGuardSetup(gid, preset, hours)) {
+          draft.guardOpsMessage = `「${preset}」を適用し、設定を再取得しました。${policy}。`;
+        }
+      }
+    } catch (err) {
+      draft.guardOpsMessage = "";
+      draft.guardOpsError = err?.message || "緊急操作の結果を確認できません。";
+    } finally {
+      draft.guardOpsBusy = "";
+      draft.guardOpsLoading = false;
+      if (state.upgrades === store) render();
+    }
   }
 
   function handleAction(action, el, ctx) {
@@ -774,141 +875,8 @@
       return true;
     }
 
-    if (action === "guard-run-healthcheck") {
-      const gid = String(ctx.guardSecuritySelectedGuild?.()?.id || "");
-      if (!gid) return true;
-      up.guardOpsLoading = true;
-      up.guardOpsError = "";
-      up.guardOpsMessage = "";
-      render();
-      void guardFetchJson(guardApiUrl(`/security/healthcheck?guild_id=${encodeURIComponent(gid)}`))
-        .then((payload) => {
-          up.guardOpsByGuild[gid] = payload;
-          up.guardOpsMessage = `診断完了: ${payload?.report?.score ?? "-"}/100（評価 ${payload?.report?.grade ?? "-"}）`;
-        })
-        .catch((err) => {
-          up.guardOpsError = err instanceof Error ? err.message : "ヘルスチェックに失敗しました。";
-        })
-        .finally(() => {
-          up.guardOpsLoading = false;
-          render();
-        });
-      return true;
-    }
-
-    if (action === "guard-lockdown") {
-      const gid = String(ctx.guardSecuritySelectedGuild?.()?.id || "");
-      const mode = String(el.dataset.mode || "lock");
-      if (!gid) return true;
-      const confirmMsg = mode === "lock"
-        ? (up.guardLockdownChannelId ? "選択チャンネルの送信をロックしますか？" : "全テキストチャンネルの送信をロックしますか？")
-        : "ロックダウンを解除して元のチャンネル権限を復元しますか？";
-      if (!window.confirm(confirmMsg)) return true;
-      up.guardOpsBusy = mode;
-      up.guardOpsError = "";
-      up.guardOpsMessage = "";
-      render();
-      const channelIds = up.guardLockdownChannelId ? [up.guardLockdownChannelId] : [];
-      void guardFetchJson(guardApiUrl("/security/lockdown"), {
-        method: "POST",
-        body: JSON.stringify({ guild_id: gid, mode, channel_ids: channelIds, reason: up.guardLockdownReason || "Webダッシュボードからの緊急操作" }),
-      })
-        .then((payload) => {
-          up.guardOpsByGuild[gid] = { ...(up.guardOpsByGuild[gid] || {}), lockdown: payload?.lockdown };
-          const stats = payload?.stats || {};
-          up.guardOpsMessage = mode === "lock"
-            ? `ロックダウン実行: ${stats.locked ?? 0}ch ロック / 失敗 ${stats.failed ?? 0}ch`
-            : `ロックダウン解除: ${stats.unlocked ?? 0}ch 復元 / 失敗 ${stats.failed ?? 0}ch`;
-        })
-        .catch((err) => {
-          up.guardOpsError = err instanceof Error ? err.message : "ロックダウン操作に失敗しました。";
-        })
-        .finally(() => {
-          up.guardOpsBusy = "";
-          render();
-        });
-      return true;
-    }
-
-    if (action === "guard-backup-create") {
-      const gid = String(ctx.guardSecuritySelectedGuild?.()?.id || "");
-      if (!gid) return true;
-      up.guardOpsBusy = "backup";
-      up.guardOpsError = "";
-      up.guardOpsMessage = "";
-      render();
-      void guardFetchJson(guardApiUrl("/security/backup"), {
-        method: "POST",
-        body: JSON.stringify({ guild_id: gid }),
-      })
-        .then((payload) => {
-          up.guardOpsByGuild[gid] = { ...(up.guardOpsByGuild[gid] || {}), backup: payload?.backup };
-          up.guardOpsMessage = "サーバー構造バックアップを作成しました。";
-        })
-        .catch((err) => {
-          up.guardOpsError = err instanceof Error ? err.message : "バックアップ作成に失敗しました。";
-        })
-        .finally(() => {
-          up.guardOpsBusy = "";
-          render();
-        });
-      return true;
-    }
-
-    if (action === "guard-backup-restore") {
-      const gid = String(ctx.guardSecuritySelectedGuild?.()?.id || "");
-      if (!gid) return true;
-      if (!window.confirm("最新バックアップから削除済みのロール・カテゴリ・チャンネルを復元しますか？（既存項目は変更しません）")) {
-        return true;
-      }
-      up.guardOpsBusy = "restore";
-      up.guardOpsError = "";
-      up.guardOpsMessage = "";
-      render();
-      void guardFetchJson(guardApiUrl("/security/restore"), {
-        method: "POST",
-        body: JSON.stringify({ guild_id: gid }),
-      })
-        .then((payload) => {
-          const r = payload?.restored || {};
-          up.guardOpsMessage = `復元完了: ロール ${r.roles_created ?? 0} / カテゴリ ${r.categories_created ?? 0} / チャンネル ${r.channels_created ?? 0}`;
-        })
-        .catch((err) => {
-          up.guardOpsError = err instanceof Error ? err.message : "バックアップ復元に失敗しました。";
-        })
-        .finally(() => {
-          up.guardOpsBusy = "";
-          render();
-        });
-      return true;
-    }
-
-    if (action === "guard-run-setup") {
-      const gid = String(ctx.guardSecuritySelectedGuild?.()?.id || "");
-      const preset = String(el.dataset.preset || "balanced");
-      if (!gid) return true;
-      if (!window.confirm(`セキュリティプリセット「${preset}」をサーバーへ即時適用しますか？`)) return true;
-      up.guardOpsBusy = "setup";
-      up.guardOpsError = "";
-      up.guardOpsMessage = "";
-      render();
-      void guardFetchJson(guardApiUrl("/security/setup"), {
-        method: "POST",
-        body: JSON.stringify({ guild_id: gid, preset, dry_run_hours: up.guardSetupDryRun ? 24 : 0 }),
-      })
-        .then((payload) => {
-          up.guardOpsMessage = `プリセット（${preset}）を適用しました。`;
-          if (payload?.settings && typeof ctx.syncSavedGuardSecurity === "function") {
-            ctx.syncSavedGuardSecurity(gid, payload.settings);
-          }
-        })
-        .catch((err) => {
-          up.guardOpsError = err instanceof Error ? err.message : "プリセット適用に失敗しました。";
-        })
-        .finally(() => {
-          up.guardOpsBusy = "";
-          render();
-        });
+    if (["guard-run-healthcheck", "guard-lockdown", "guard-backup-create", "guard-backup-restore", "guard-run-setup"].includes(action)) {
+      void runGuardOperation(action, el, ctx, up);
       return true;
     }
 

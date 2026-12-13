@@ -1070,7 +1070,10 @@ const state = {
     verificationSettings: [],
     botCheckSettings: [],
     securitySettings: [],
-    securityAvailable: true,
+    settingsReady: {},
+    settingsGuildIds: new Set(),
+    securityUnsupported: false,
+    setupGuildId: "",
     invitationSettings: [],
     operatorNoticesSettings: [],
     moderationSettings: [],
@@ -3193,6 +3196,8 @@ async function loadGuildRankings(guildId = state.selectedGuildId, options = {}) 
 }
 
 async function sendSupportInquiry() {
+  if (state.support.sending) return;
+  const draft = state.support;
   const product = normalizeSupportProduct(state.support.product);
   const requirement = normalizeSupportRequirement(state.support.requirement);
   syncSupportGuildSelection();
@@ -3207,7 +3212,9 @@ async function sendSupportInquiry() {
     return;
   }
   if (!guild) {
-    state.support.error = `${supportProductLabel(product)} BOTが入っていて、あなたが管理権限を持つサーバーが見つかりません。`;
+    state.support.error = supportEligibleGuilds(product).length
+      ? "問い合わせ対象のサーバーを選択してください。"
+      : `${supportProductLabel(product)} BOTの導入とサーバーの管理権限を確認してください。`;
     state.support.success = null;
     render();
     return;
@@ -3243,17 +3250,19 @@ async function sendSupportInquiry() {
       requirement_other: requirement === "other" ? requirementOther : null,
       message,
     });
+    if (state.support !== draft) return;
     state.support = {
       ...createDefaultSupportState(),
-      open: true,
+      open: draft.open,
       product,
       guildId: guild.id,
       success: result?.message ?? "問い合わせを送信しました。",
     };
   } catch (error) {
+    if (state.support !== draft) return;
     state.support.error = error instanceof Error ? error.message : "問い合わせの送信に失敗しました。";
   } finally {
-    state.support.sending = false;
+    draft.sending = false;
     render();
   }
 }
@@ -6058,7 +6067,11 @@ function resetGuardAuthenticatedState() {
   state.guard.verificationSettings = [];
   state.guard.botCheckSettings = [];
   state.guard.securitySettings = [];
-  state.guard.securityAvailable = true;
+  state.guard.settingsReady = {};
+  state.guard.settingsGuildIds = new Set();
+  state.guard.securityUnsupported = false;
+  state.guard.setupGuildId = "";
+  state.upgrades = null;
   state.guard.moderationSettings = [];
   state.guard.moderationCatalog = normalizeGuardModerationCatalog(null);
   state.guard.loggingSettings = [];
@@ -6283,22 +6296,10 @@ function supportEligibleGuilds(product = state.support.product) {
   return [];
 }
 
-function preferredSupportGuild(product, guilds = supportEligibleGuilds(product)) {
-  const normalizedProduct = normalizeSupportProduct(product);
-  if (!normalizedProduct) {
-    return null;
-  }
-  const preferredGuildId =
-    normalizedProduct === "guard"
-      ? activeGuardSelectedGuild()?.id
-      : state.selectedGuildId;
-  return guilds.find((guild) => guild.id === preferredGuildId) ?? guilds[0] ?? null;
-}
-
 function supportSelectedGuild() {
-  const product = normalizeSupportProduct(state.support.product);
-  const guilds = supportEligibleGuilds(product);
-  return guilds.find((guild) => guild.id === state.support.guildId) ?? preferredSupportGuild(product, guilds);
+  const id = state.support.guildId;
+  if (!/^[1-9]\d{14,19}$/.test(id)) return null;
+  return supportEligibleGuilds().find((guild) => guild.id === id) ?? null;
 }
 
 function supportRequiresOther() {
@@ -6313,7 +6314,7 @@ function syncSupportGuildSelection() {
   }
   const guilds = supportEligibleGuilds(product);
   if (!guilds.some((guild) => guild.id === state.support.guildId)) {
-    state.support.guildId = preferredSupportGuild(product, guilds)?.id ?? "";
+    state.support.guildId = "";
   }
 }
 
@@ -6439,6 +6440,8 @@ function render(options = {}) {
   const openFoldKeys = new Set(
     [...root.querySelectorAll("details[data-fold-key][open]")].map((el) => el.dataset.foldKey),
   );
+  const oldSupport = root.querySelector("[data-support-backdrop]");
+  const oldControl = oldSupport?.contains(document.activeElement) ? document.activeElement : null;
   root.innerHTML = `
     <div class="${shellClasses.join(" ")}">
       ${renderTopbar()}
@@ -6460,6 +6463,17 @@ function render(options = {}) {
   }
   updateDocumentForProduct(authPresentation);
   enhanceSelectControls();
+  const supportModal = root.querySelector("[data-support-backdrop]");
+  if (supportModal) {
+    for (const sibling of supportModal.parentElement.children) {
+      if (sibling !== supportModal) sibling.inert = true;
+    }
+    const focus = Array.from(supportModal.querySelectorAll("[data-support-field]:not(:disabled)"))
+      .find((el) => oldControl?.id ? el.id === oldControl.id : el.dataset.supportField === oldControl?.dataset.supportField);
+    (focus || supportModal.querySelector('[data-action="close-support-inquiry"]'))?.focus({ preventScroll: true });
+  } else if (oldSupport) {
+    root.querySelector('[data-action="open-support-inquiry"]')?.focus({ preventScroll: true });
+  }
   if (state.productTransition && !state.productTransition.rendered) {
     state.productTransition = { ...state.productTransition, rendered: true };
   }
@@ -6559,7 +6573,7 @@ function flushDeferredRender() {
 
 function enhanceSelectControls() {
   root.querySelectorAll("select").forEach((select, index) => {
-    if (!(select instanceof HTMLSelectElement) || select.dataset.comboboxEnhanced === "true") {
+    if (!(select instanceof HTMLSelectElement) || select.hasAttribute("data-native-select") || select.dataset.comboboxEnhanced === "true") {
       return;
     }
     select.dataset.comboboxEnhanced = "true";
@@ -6578,6 +6592,12 @@ function enhanceSelectControls() {
       combo.classList.add("combobox--disabled");
     }
     combo.innerHTML = renderComboBoxShell(select);
+    const input = combo.querySelector("[data-combobox-input]");
+    const labelledBy = select.getAttribute("aria-labelledby");
+    const label = select.getAttribute("aria-label") || select.labels?.[0]?.querySelector("span")?.textContent.trim() ||
+      select.title || select.name || "項目を選択";
+    if (labelledBy) input.setAttribute("aria-labelledby", labelledBy);
+    else input.setAttribute("aria-label", label);
     select.insertAdjacentElement("afterend", combo);
     syncComboBoxFromSelect(combo);
   });
@@ -7932,7 +7952,7 @@ function guardNextStepsModel() {
     return { ...base, status: "unknown", statusLabel: "未取得", message: "Guard APIから保存状態をまだ取得していないため、表示を控えています。" };
   }
   if (!state.guard.nextStepsSettingsComplete) {
-    return { ...base, status: "error", statusLabel: "一部未取得", message: "設定の一部を取得できなかったため、案内を表示していません。未保存の変更を保存してからページを再読み込みしてください。" };
+    return { ...base, status: "error", statusLabel: "一部未取得", message: "設定の一部を取得できなかったため、案内を表示していません。該当する画面で設定を再取得してください。" };
   }
   if (!guild) {
     const installHint = guardInstallableGuilds().length
@@ -8118,6 +8138,7 @@ async function loadGuardData(options = {}) {
     }
     return;
   }
+  if (state.guard.setupGuildId && !options.afterSetup) return false;
   if (guardDataLoadPromise) {
     return guardDataLoadPromise;
   }
@@ -8139,6 +8160,65 @@ async function loadGuardData(options = {}) {
     }
   }
 }
+
+// A successful, validated list may legitimately be empty. A failed or malformed list
+// must never turn into a writable default form, even if /status is healthy.
+function guardSettingsResponseValid(section, result) {
+  const rows = result.status === "fulfilled" ? result.value?.settings : null;
+  if (!Array.isArray(rows)) return false;
+  const seen = new Set();
+  return rows.every((row) => {
+    const id = row?.guild_id;
+    if (!isObject(row) || typeof id !== "string" || !/^\d{1,20}$/.test(id) || seen.has(id)) return false;
+    seen.add(id);
+    if (section === "security") {
+      return ["anti_nuke", "phishing", "raid_mode", "escalation", "trust"].every(
+        (key) => isObject(row[key]) && typeof row[key].enabled === "boolean",
+      ) && typeof row.backup?.auto_snapshot_enabled === "boolean" &&
+        (row.dry_run_until == null || (typeof row.dry_run_until === "string" && Number.isFinite(Date.parse(row.dry_run_until))));
+    }
+    if (section === "moderation") {
+      const spam = row.features?.spam;
+      return typeof spam?.enabled === "boolean" && ["log", "delete", "kick", "ban"].includes(spam.action);
+    }
+    if (section === "logging") {
+      return isObject(row.events) && !Array.isArray(row.events) && Object.keys(row.events).length > 0 &&
+        Object.values(row.events).every((event) => typeof event?.enabled === "boolean");
+    }
+    return typeof row.enabled === "boolean";
+  });
+}
+
+function requireGuardSavedRow(section, guildId, payload) {
+  const response = { status: "fulfilled", value: { settings: [payload?.settings] } };
+  if (payload?.ok === true && payload.settings?.guild_id === guildId && guardSettingsResponseValid(section, response)) return;
+  state.guard.settingsReady[section] = false;
+  state.guard.nextStepsSettingsComplete = false;
+  throw new Error("保存結果を確認できません。再実行せず、設定を再取得してください。");
+}
+
+function guardSettingsReadable(section, guildId) {
+  return Boolean(
+    state.guard.source === "api" && state.guard.hasLoadedApiSettings &&
+    state.guard.settingsReady[section] && state.guard.settingsGuildIds.has(guildId) &&
+    !(state.guard.setupGuildId && ["security", "moderation", "logging"].includes(section)),
+  );
+}
+
+function guardSettingsCanSave(section) {
+  const guildId = state.guard[section + "Form"]?.guild_id;
+  return Boolean(
+    !state.guard[section + "Saving"] && guardSettingsReadable(section, guildId) &&
+    guardConfigurableGuilds().some((guild) => guild.id === guildId),
+  );
+}
+
+function guardSettingsSection(feature) {
+  if (feature === "bot-check") return "botCheck";
+  if (feature === "operator-notices") return "operatorNotices";
+  return feature;
+}
+
 
 async function performGuardDataLoad(options = {}) {
   state.guard.inFlight = true;
@@ -8194,39 +8274,45 @@ async function performGuardDataLoad(options = {}) {
         }
         return;
       }
-      state.guard.nextStepsSettingsComplete = [settingsResult, botCheckResult, invitationResult, moderationResult, loggingResult, riskResult]
-        .every((result) => result.status === "fulfilled" && Array.isArray(result.value?.settings));
+      const results = {
+        verification: settingsResult, botCheck: botCheckResult, invitation: invitationResult,
+        operatorNotices: operatorNoticesResult, security: securityResult,
+        moderation: moderationResult, logging: loggingResult, risk: riskResult,
+      };
+      const ready = Object.fromEntries(
+        Object.entries(results).map(([key, result]) => [key, guardSettingsResponseValid(key, result)]),
+      );
+      state.guard.settingsReady = ready;
+      state.guard.nextStepsSettingsComplete = Object.values(ready).every(Boolean);
       state.guard.health = healthResult.value;
       state.guard.status = normalizeGuardStatus(statusResult.value);
       state.guard.events = [];
-      if (settingsResult.status === "fulfilled") {
+      if (ready.verification) {
         state.guard.verificationSettings = normalizeGuardVerificationSettings(settingsResult.value?.settings);
       }
-      if (botCheckResult.status === "fulfilled") {
+      if (ready.botCheck) {
         state.guard.botCheckSettings = normalizeGuardBotCheckSettings(botCheckResult.value?.settings);
       }
-      if (securityResult.status === "fulfilled") {
-        state.guard.securitySettings = normalizeGuardSecuritySettings(securityResult.value?.settings);
-        state.guard.securityAvailable = true;
-      } else if (securityResult.reason instanceof ApiError && securityResult.reason.status === 404) {
-        state.guard.securitySettings = [];
-        state.guard.securityAvailable = false;
+      state.guard.securityUnsupported = securityResult.status === "rejected" &&
+        securityResult.reason instanceof ApiError && securityResult.reason.status === 404;
+      if (ready.security) {
+        state.guard.securitySettings = normalizeGuardSecuritySettings(securityResult.value.settings);
       }
-      if (invitationResult.status === "fulfilled") {
+      if (ready.invitation) {
         state.guard.invitationSettings = normalizeGuardInvitationSettings(invitationResult.value?.settings);
       }
-      if (operatorNoticesResult.status === "fulfilled") {
+      if (ready.operatorNotices) {
         state.guard.operatorNoticesSettings = normalizeGuardOperatorNoticesSettings(operatorNoticesResult.value?.settings);
       }
-      if (moderationResult.status === "fulfilled") {
+      if (ready.moderation) {
         state.guard.moderationCatalog = normalizeGuardModerationCatalog(moderationResult.value);
         state.guard.moderationSettings = normalizeGuardModerationSettings(moderationResult.value?.settings);
       }
-      if (loggingResult.status === "fulfilled") {
+      if (ready.logging) {
         state.guard.loggingSettings = normalizeGuardLoggingSettings(loggingResult.value?.settings);
         state.guard.loggingHealth = normalizeGuardLoggingHealth(loggingResult.value?.health);
       }
-      if (riskResult.status === "fulfilled") {
+      if (ready.risk) {
         state.guard.riskSettings = normalizeGuardRiskSettings(riskResult.value?.settings);
         const riskActions = Array.isArray(riskResult.value?.actions)
           ? riskResult.value.actions.map((action) => ({
@@ -8249,6 +8335,7 @@ async function performGuardDataLoad(options = {}) {
         // 空・不正な応答で前回の一覧を「最新」と扱わないよう、取得失敗として残す。
         state.guard.verificationOptionsError = "Guardのサーバー情報を読み取れませんでした。";
       }
+      state.guard.settingsGuildIds = new Set(guardConfigurableGuilds().map((guild) => guild.id));
       hydrateGuardVerificationForm();
       hydrateGuardBotCheckForm();
       hydrateGuardSecurityForm();
@@ -8274,6 +8361,9 @@ async function performGuardDataLoad(options = {}) {
       if (requestId !== state.requestIds.guard) {
         return;
       }
+      state.guard.settingsReady = {};
+      state.guard.settingsGuildIds = new Set();
+      state.guard.nextStepsSettingsComplete = false;
       state.guard.apiError = error instanceof Error ? error.message : String(error);
       state.guard.source = "api-error";
     }
@@ -10071,7 +10161,8 @@ function guardHydrateGuildId(view, form, candidates) {
   }
   const guilds = guardConfigurableGuilds();
   const guildIds = new Set(guilds.map((guild) => guild.id));
-  return [formGuildId, ...candidates].find((id) => id && guildIds.has(id)) ?? guilds[0]?.id ?? "";
+  const selectedGuildId = state.guard.verificationForm?.guild_id;
+  return [formGuildId, selectedGuildId, ...candidates].find((id) => id && guildIds.has(id)) ?? guilds[0]?.id ?? "";
 }
 
 function hydrateGuardVerificationForm() {
@@ -10327,6 +10418,23 @@ function renderGuardFeatureContent(feature) {
   if (feature?.id === "admin") {
     return renderGuardHostAdminPanel();
   }
+  const section = guardSettingsSection(feature?.id);
+  const selectedGuild = activeGuardSelectedGuild();
+  if (!guardSettingsReadable(section, selectedGuild?.id)) {
+    const applying = state.guard.setupGuildId && ["security", "moderation", "logging"].includes(section);
+    const message = applying ? "セットアップを適用し、関連設定を再取得しています。"
+      : section === "security" && state.guard.securityUnsupported ? "接続中のGuard APIは総合セキュリティ設定に対応していません。"
+      : !selectedGuild ? "管理できるサーバーを選択してください。"
+      : "設定を取得できなかったため、編集と保存を停止しています。未保存の変更は保持しています。";
+    return `
+      <section class="settings-panel" role="status">
+        <h2>${escapeHtml(feature?.label ?? "Guard")}：${escapeHtml(selectedGuild?.name ?? "未選択")}</h2>
+        <p class="status-banner ${applying ? "" : "status-banner--error"}">${icon(applying ? "refresh" : "alert")}<span>${escapeHtml(message)}</span></p>
+        ${applying ? "" : '<button class="icon-button icon-button--primary" type="button" data-action="reload-guard-settings">設定を再取得</button>'}
+      </section>
+      ${section === "security" && selectedGuild ? renderGuardOps(selectedGuild) : ""}
+    `;
+  }
   if (feature?.id === "verification") {
     return renderGuardVerification();
   }
@@ -10527,7 +10635,7 @@ function renderGuardSecurity() {
   const dirty = isViewDirty("guardSecurity");
   const dryRunActive = isGuardSecurityDryRunActive(form);
   const saving = state.guard.securitySaving;
-  const apiReady = state.guard.source === "api" && state.guard.securityAvailable;
+  const apiReady = guardSettingsReadable("security", selectedGuild?.id);
   const activeCount = [
     form.anti_nuke.enabled,
     form.phishing.enabled,
@@ -10543,13 +10651,13 @@ function renderGuardSecurity() {
       <div class="settings-panel__header">
         <div class="panel-heading">${icon("shield")}<h2>総合セキュリティ</h2></div>
         <div class="settings-panel__header-actions">
-          <span class="feature-status ${apiReady ? "feature-status--on" : ""}">${state.guard.source !== "api" ? "未接続" : state.guard.securityAvailable ? `有効 ${activeCount}/6` : "API未対応"}</span>
-          <button class="icon-button icon-button--primary save-button ${dirty ? "save-button--dirty" : ""}" type="button" data-action="save-guard-security-settings" data-save-view="guardSecurity" ${saving || !selectedGuild || !state.guard.securityAvailable ? "disabled" : ""}>
+          <span class="feature-status ${apiReady ? "feature-status--on" : ""}">${apiReady ? `有効 ${activeCount}/6${dirty ? "（未保存）" : ""}` : "未取得"}</span>
+          <button class="icon-button icon-button--primary save-button ${dirty ? "save-button--dirty" : ""}" type="button" data-action="save-guard-security-settings" data-save-view="guardSecurity" ${saving || !apiReady ? "disabled" : ""}>
             ${icon("save")}<span>${saving ? "保存中" : "変更を保存"}</span>
           </button>
         </div>
       </div>
-      ${state.guard.source === "api" && !state.guard.securityAvailable ? `<p class="status-banner status-banner--error">${icon("alert")}<span>接続中のGuard APIが総合セキュリティ設定（/security/settings）にまだ対応していません。Guard側を最新バージョンへ更新して再起動してください。</span></p>` : ""}
+
       <div class="status-banner guard-privacy-note">
         ${icon("shield")}<span>日常の会話に支障を出さない設計です。まずは下のプリセットを1クリックして反映し、不安な場合は「24時間お試しモード（警告のみ）」を有効にして保存してください。Discord側の <code>/setup</code> や <code>/lockdown</code> ともリアルタイムで連動します。</span>
       </div>
@@ -10836,7 +10944,7 @@ function renderGuardSecurity() {
       </form>
       ${state.guard.verificationOptionsError ? `<p class="guard-inline-hint">チャンネルとロール候補を読み込めませんでした: ${escapeHtml(state.guard.verificationOptionsError)}</p>` : ""}
     </section>
-    ${window.DiscatUpgrades?.renderGuardSecurityOpsSection?.({ state, selectedGuild, icon, escapeHtml, escapeAttribute, formatDateTime }) ?? ""}
+    ${renderGuardOps(selectedGuild)}
   `;
 }
 
@@ -11212,6 +11320,20 @@ function renderGuardVerification() {
   `;
 }
 
+function renderGuardModerationEnforcement(guildId, dirty) {
+  const row = state.guard.moderationSettings.find((item) => item.guild_id === guildId);
+  const spam = row?.features?.spam;
+  const security = state.guard.securitySettings.find((item) => item.guild_id === guildId);
+  let status;
+  if (!row) status = "未設定。自動削除は行いません。連続投稿検知を有効にし、処置を選んで保存してください。";
+  else if (!spam?.enabled) status = "OFF。連続投稿検知による自動削除はありません。";
+  else if (!guardSettingsReadable("security", guildId)) status = "処置未確認。総合セキュリティを再取得してください。";
+  else if (isGuardSecurityDryRunActive(security)) status = `${formatDateTime(security.dry_run_until)} まで監視のみ（お試し中、削除なし）。`;
+  else if (spam.action === "log") status = "監視のみ（ログ記録、削除なし）。";
+  else status = "削除を伴う処置を設定済み。実行にはBotの権限と対象チャンネルの確認が必要です。";
+  return `<div class="status-banner guard-privacy-note" role="status">${icon("shield")}<span>保存済みの連続投稿検知：${escapeHtml(status)}${dirty ? " 画面上の変更はまだ反映されていません。" : ""}</span></div>`;
+}
+
 function renderGuardModeration() {
   const form = normalizeGuardModerationForm(state.guard.moderationForm);
   const selectedGuild = guardModerationSelectedGuild();
@@ -11231,10 +11353,11 @@ function renderGuardModeration() {
           </button>
         </div>
       </div>
+      ${renderGuardModerationEnforcement(selectedGuild?.id, dirty)}
       <div class="status-banner guard-privacy-note">
         ${icon("shield")}<span>はじめて設定する場合は、必要な検知を有効にして「ゆるめ」から試し、処罰内容を確認して保存してください。検知条件が書かれたカード自体を押すとペースを選べます。</span>
       </div>
-      ${state.guard.moderationCatalog.member_actions_enabled ? "" : `<div class="status-banner guard-privacy-note">${icon("lock")}<span>安全設定により、連投メンション以外の自動キック／BANは無効です。連投メンション検知は、この画面で選択した処罰を実行します。</span></div>`}
+      ${state.guard.moderationCatalog.member_actions_enabled ? "" : `<div class="status-banner guard-privacy-note">${icon("lock")}<span>安全設定により、連投メンション以外の自動キック／BANは無効です。連投メンション検知も、お試し中は警告ログのみです。</span></div>`}
       <form class="guard-moderation-form" data-guard-moderation-form>
         <div class="field guard-selected-server">
           <span>選択中のサーバー</span>
@@ -12129,6 +12252,7 @@ function updateGuardVerificationField(target, options = { renderAfter: true }) {
 }
 
 async function saveGuardVerificationSettings() {
+  if (!guardSettingsCanSave("verification")) return false;
   if (!state.guard.apiBase) {
     state.guard.verificationError = "Guard APIに接続できません。";
     render();
@@ -12331,6 +12455,7 @@ function toggleGuardSecurityDryRun() {
 }
 
 async function saveGuardSecuritySettings() {
+  if (!guardSettingsCanSave("security")) return false;
   if (!state.guard.apiBase) {
     state.guard.securityError = "Guard APIに接続できません。";
     render();
@@ -12361,8 +12486,8 @@ async function saveGuardSecuritySettings() {
     });
     if (!guardSessionIsCurrent(guardSession)) return false;
     state.guard.mutationGeneration += 1;
-    state.guard.securityAvailable = true;
-    const settings = normalizeGuardSecuritySettings([payload?.settings])[0] ?? form;
+    requireGuardSavedRow("security", form.guild_id, payload);
+    const settings = normalizeGuardSecuritySettings([payload.settings])[0];
     state.guard.securitySettings = [
       ...state.guard.securitySettings.filter((item) => item.guild_id !== form.guild_id),
       settings,
@@ -12425,6 +12550,7 @@ function applyGuardModerationRecommendedPreset() {
 }
 
 async function saveGuardBotCheckSettings() {
+  if (!guardSettingsCanSave("botCheck")) return false;
   if (state.guard.botCheckSaving) return false;
   if (!state.guard.apiBase) {
     state.guard.botCheckError = "Guard APIに接続できません。";
@@ -12526,6 +12652,7 @@ function updateGuardOperatorNoticesField(target, options = { renderAfter: true }
 }
 
 async function saveGuardInvitationSettings() {
+  if (!guardSettingsCanSave("invitation")) return false;
   if (!state.guard.apiBase) {
     state.guard.invitationError = "Guard APIに接続できません。";
     render();
@@ -12598,7 +12725,8 @@ async function saveGuardInvitationSettings() {
 }
 
 async function saveGuardOperatorNoticesSettings() {
-  if (state.guard.operatorNoticesSaving) return false;
+  if (!guardSettingsCanSave("operatorNotices")) return false;
+
   if (!state.guard.apiBase || !state.guard.hasLoadedApiSettings) {
     state.guard.operatorNoticesError = "Guard APIに接続できません。";
     render();
@@ -12835,6 +12963,7 @@ function removeGuardModerationNgWord(featureId, word) {
 }
 
 async function saveGuardModerationSettings() {
+  if (!guardSettingsCanSave("moderation")) return false;
   if (!state.guard.apiBase) {
     state.guard.moderationError = "Guard APIに接続できません。";
     render();
@@ -12868,12 +12997,13 @@ async function saveGuardModerationSettings() {
       return false;
     }
     state.guard.mutationGeneration += 1;
+    requireGuardSavedRow("moderation", form.guild_id, payload);
     const nextSettings = normalizeGuardModerationSettings([payload?.settings]);
     state.guard.moderationSettings = [
       ...state.guard.moderationSettings.filter((item) => item.guild_id !== form.guild_id),
       ...nextSettings,
     ];
-    rememberSavedGuardModerationForm(nextSettings[0] ?? form);
+    if (state.guard.moderationForm.guild_id === form.guild_id) rememberSavedGuardModerationForm(nextSettings[0]);
     invalidateAuditLogs("guard", form.guild_id);
     clearPendingNavigation();
     state.guard.moderationMessage = "荒らし対策の設定を保存しました。";
@@ -12927,6 +13057,7 @@ function updateGuardLoggingField(target, options = { renderAfter: true }) {
 }
 
 async function saveGuardLoggingSettings() {
+  if (!guardSettingsCanSave("logging")) return false;
   if (!state.guard.apiBase) {
     state.guard.loggingError = "Guard APIに接続できません。";
     render();
@@ -12960,12 +13091,13 @@ async function saveGuardLoggingSettings() {
       return false;
     }
     state.guard.mutationGeneration += 1;
+    requireGuardSavedRow("logging", form.guild_id, payload);
     const nextSettings = normalizeGuardLoggingSettings([payload?.settings]);
     state.guard.loggingSettings = [
       ...state.guard.loggingSettings.filter((item) => item.guild_id !== form.guild_id),
       ...nextSettings,
     ];
-    rememberSavedGuardLoggingForm(nextSettings[0] ?? form);
+    if (state.guard.loggingForm.guild_id === form.guild_id) rememberSavedGuardLoggingForm(nextSettings[0]);
     invalidateAuditLogs("guard", form.guild_id);
     clearPendingNavigation();
     state.guard.loggingMessage = "ログ機能の設定を保存しました。";
@@ -13001,6 +13133,7 @@ async function saveGuardLoggingSettings() {
 }
 
 async function saveGuardRiskSettings() {
+  if (!guardSettingsCanSave("risk")) return false;
   if (!state.guard.apiBase) {
     state.guard.riskError = "Guard APIに接続できません。";
     render();
@@ -14840,9 +14973,9 @@ function renderSupportInquiryDialog() {
   const support = state.support;
   const product = normalizeSupportProduct(support.product);
   const requirement = normalizeSupportRequirement(support.requirement);
-  const otherReady = requirement !== "other" || Boolean(support.requirementOther.trim());
-  const canSubmit = Boolean(product && requirement && otherReady);
+  const guilds = supportEligibleGuilds(product);
   const progress = supportProgress();
+  const canSubmit = progress.done === progress.total;
   return `
     <div class="support-dialog-backdrop" data-support-backdrop>
       <section class="support-dialog" role="dialog" aria-modal="true" aria-labelledby="support-dialog-title">
@@ -14876,6 +15009,17 @@ function renderSupportInquiryDialog() {
           )}
           ${renderSupportQuestion(
             "02",
+            "対象サーバー",
+            `<label class="field">
+              <select class="support-survey__select" required data-native-select data-support-field="guild_id" aria-label="問い合わせ対象のサーバー" ${!guilds.length || support.sending ? "disabled" : ""}>
+                <option value="">${!product ? "問い合わせ先を選択してください" : !guilds.length ? "選択できるサーバーがありません" : "サーバーを選択してください"}</option>
+                ${guilds.map((guild) => `<option value="${escapeAttribute(guild.id)}" ${guild.id === support.guildId ? "selected" : ""}>${escapeHtml(guild.name)}（${escapeHtml(guild.id)}）</option>`).join("")}
+              </select>
+              <small>送信内容：選択したサーバー名・ID、あなたのDiscord名・ID、問い合わせ先、要件、本文。</small>
+            </label>`,
+          )}
+          ${renderSupportQuestion(
+            "03",
             "要件",
             `<div class="support-choice-grid">
               ${SUPPORT_REQUIREMENTS.map((item) => renderSupportChoice({
@@ -14889,10 +15033,10 @@ function renderSupportInquiryDialog() {
             ${supportRequiresOther() ? renderSupportOtherRequirementField(support) : ""}`,
           )}
           ${renderSupportQuestion(
-            "03",
+            "04",
             "メッセージ",
             `<label class="field support-message-field">
-              <textarea maxlength="${SUPPORT_MESSAGE_MAX_LENGTH}" rows="7" data-support-field="message" required placeholder="困っている内容、再現手順、希望する対応など" ${support.sending ? "disabled" : ""}>${escapeHtml(support.message)}</textarea>
+              <textarea maxlength="${SUPPORT_MESSAGE_MAX_LENGTH}" rows="7" aria-label="問い合わせ本文" data-support-field="message" required placeholder="困っている内容、再現手順、希望する対応など" ${support.sending ? "disabled" : ""}>${escapeHtml(support.message)}</textarea>
             </label>`,
           )}
           <div class="support-form__footer">
@@ -14959,6 +15103,7 @@ function supportProgress() {
   const otherReady = requirement !== "other" || Boolean(state.support.requirementOther.trim());
   const steps = [
     Boolean(product),
+    Boolean(supportSelectedGuild()),
     Boolean(requirement && otherReady),
     Boolean(state.support.message.trim()),
   ];
@@ -17780,6 +17925,7 @@ function renderUnsavedChangesPrompt(visible = hasPendingNavigation() && hasUnsav
     return "";
   }
   const saving = state.saving || state.guard.verificationSaving || state.guard.invitationSaving || state.guard.operatorNoticesSaving || state.guard.moderationSaving || state.guard.loggingSaving || state.guard.riskSaving || state.guard.botCheckSaving || state.guard.securitySaving;
+  const saveBlocked = state.activeProduct === "guard" && !guardSettingsCanSave(guardSettingsSection(activeGuardFeature().id));
   const announceAttr = renderedUnsavedBarVisible
     ? 'role="region" aria-label="未保存の変更の確認"'
     : 'role="alert" aria-live="assertive"';
@@ -17789,7 +17935,7 @@ function renderUnsavedChangesPrompt(visible = hasPendingNavigation() && hasUnsav
         ${icon("alert")}<span>保存していない変更があります。保存するか、破棄してから移動してください。</span>
       </div>
       <div class="unsaved-bar__actions">
-        <button class="icon-button icon-button--primary save-button save-button--dirty" type="button" data-action="save-pending-settings" ${saving ? "disabled" : ""}>
+        <button class="icon-button icon-button--primary save-button save-button--dirty" type="button" data-action="save-pending-settings" ${saving || saveBlocked ? "disabled" : ""}>
           ${icon("save")}<span>${saving ? "保存中" : "変更を保存"}</span>
         </button>
         <button class="icon-button icon-button--ghost" type="button" data-action="discard-pending-settings" ${saving ? "disabled" : ""}>
@@ -18248,6 +18394,16 @@ function handlePointerDown(event) {
 }
 
 function handleKeydown(event) {
+  if (state.support.open && event.key === "Tab") {
+    const fields = root.querySelectorAll("[data-support-backdrop] :is(input,button,select,textarea):not(:disabled)");
+    const first = fields[0];
+    const last = fields[fields.length - 1];
+    if (first && ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last))) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+  }
   if (handleComboBoxKeydown(event)) {
     return;
   }
@@ -18392,6 +18548,8 @@ function handleClick(event) {
           void refreshServiceStatus();
         }
       }
+    } else if (action === "reload-guard-settings") {
+      void loadGuardData();
     } else if (action === "refresh-guard-status") {
       void retryGuardConnection({ manual: true });
     } else if (action === "refresh-host") {
@@ -18863,6 +19021,7 @@ function updateSupportField(target, options = { renderAfter: true }) {
   state.support.success = null;
 
   if (field === "product") {
+    if (state.support.product !== value) state.support.guildId = "";
     state.support.product = normalizeSupportProduct(value);
     syncSupportGuildSelection();
     if (state.support.product === "guard" && state.guard.source !== "api") {
@@ -18904,6 +19063,8 @@ function refreshSupportMessageCounter() {
   if (progressBar instanceof HTMLElement) {
     progressBar.style.width = `${progress.percent}%`;
   }
+  const submit = root.querySelector('[data-support-form] button[type="submit"]');
+  if (submit) submit.disabled = state.support.sending || progress.done !== progress.total;
 }
 
 function updateSettingsField(target, options = { renderAfter: true }) {
@@ -19558,6 +19719,72 @@ function readInitialTheme() {
   }
 }
 
+function guardSetupBlockedReason(guildId) {
+  if (state.guard.setupGuildId) return "セットアップを適用しています。";
+  const sections = ["security", "moderation", "logging"];
+  if (!sections.every((section) => guardSettingsReadable(section, guildId))) {
+    return "総合セキュリティ・荒らし対策・ログの設定をすべて取得してから適用してください。";
+  }
+  if (sections.some((section) => state.guard[section + "Saving"] ||
+      isViewDirty("guard" + section[0].toUpperCase() + section.slice(1)))) {
+    return "編集中の設定を保存または破棄してから適用してください。";
+  }
+  return "";
+}
+
+function renderGuardOps(selectedGuild) {
+  return window.DiscatUpgrades?.renderGuardSecurityOpsSection?.({
+    state, selectedGuild, icon, escapeHtml, escapeAttribute, formatDateTime,
+    setupBlocked: guardSetupBlockedReason(selectedGuild?.id),
+  }) ?? "";
+}
+
+async function applyGuardSetup(guildId, preset, dryRunHours) {
+  const session = captureGuardSessionIdentity();
+  const blocked = guardSetupBlockedReason(guildId);
+  if (!session || !guildId || guardSecuritySelectedGuild()?.id !== guildId || blocked) {
+    throw new Error(blocked || "ログイン状態と操作対象を確認してください。");
+  }
+  // /security/setup writes several stores. Never merge its security-only response
+  // with a cached moderation/logging form. Reject pre-setup reads and late sessions.
+  state.guard.setupGuildId = guildId;
+  state.guard.mutationGeneration += 1;
+  state.requestIds.guard += 1;
+  guardDataLoadPromise = null;
+  state.guard.inFlight = false;
+  state.guard.loading = false;
+  for (const key of ["security", "moderation", "logging"]) state.guard.settingsReady[key] = false;
+  state.guard.nextStepsSettingsComplete = false;
+  try {
+    render();
+    const payload = await guardFetchJson(guardApiUrl("/security/setup"), {
+      method: "POST",
+      body: JSON.stringify({ guild_id: guildId, preset, dry_run_hours: dryRunHours }),
+    });
+    if (!guardSessionIsCurrent(session)) return false;
+    if (payload?.ok !== true || payload.settings?.guild_id !== guildId) {
+      throw new Error("適用結果を確認できません。再実行の前に設定を再取得してください。");
+    }
+    invalidateAuditLogs("guard", guildId);
+    await loadGuardData({ afterSetup: true, silent: true, renderAfter: false });
+    if (!guardSessionIsCurrent(session)) return false;
+    const security = state.guard.securitySettings.find((row) => row.guild_id === guildId);
+    const moderation = state.guard.moderationSettings.find((row) => row.guild_id === guildId);
+    const sections = ["security", "moderation", "logging"];
+    if (state.guard.source !== "api" || !state.guard.settingsGuildIds.has(guildId) ||
+        !sections.every((key) => state.guard.settingsReady[key]) ||
+        security?.preset !== preset || isGuardSecurityDryRunActive(security) !== (dryRunHours > 0) ||
+        !moderation?.features?.spam?.enabled || moderation.features.spam.action !== "delete") {
+      for (const key of sections) state.guard.settingsReady[key] = false;
+      state.guard.nextStepsSettingsComplete = false;
+      throw new Error("セットアップ適用後の設定を確認できません。再実行せず、設定を再取得してください。");
+    }
+    return true;
+  } finally {
+    if (guardSessionIsCurrent(session)) state.guard.setupGuildId = "";
+  }
+}
+
 function getUpgradesContext() {
   return {
     state,
@@ -19569,18 +19796,8 @@ function getUpgradesContext() {
     render,
     guardVerificationSelectedGuild,
     guardSecuritySelectedGuild,
-    syncSavedGuardSecurity(guildId, rawSettings) {
-      const normalized = normalizeGuardSecuritySettings([rawSettings])[0];
-      if (!normalized) return;
-      state.guard.securitySettings = [
-        ...state.guard.securitySettings.filter((item) => item.guild_id !== guildId),
-        normalized,
-      ];
-      if (state.guard.securityForm.guild_id === guildId) {
-        rememberSavedGuardSecurityForm(normalized);
-      }
-      invalidateAuditLogs("guard", guildId);
-    },
+    applyGuardSetup,
+    guardSetupBlockedReason,
   };
 }
 
@@ -19715,6 +19932,7 @@ function guardNavFeatureStatus(featureId) {
     return null;
   }
   const findRow = (rows) => (Array.isArray(rows) ? rows.find((item) => item.guild_id === guild.id) : null) ?? null;
+  if (!guardSettingsReadable(guardSettingsSection(featureId), guild.id)) return null;
   if (featureId === "verification") {
     const row = findRow(state.guard.verificationSettings);
     if (!row || !row.enabled) {
@@ -19747,11 +19965,12 @@ function guardNavFeatureStatus(featureId) {
   }
   if (featureId === "moderation") {
     const row = findRow(state.guard.moderationSettings);
-    if (!row) {
-      return "off";
-    }
-    const anyOn = Boolean(row.external_apps_blocked) || Object.values(row.features ?? {}).some((item) => item?.enabled);
-    return anyOn ? "on" : "off";
+    if (!row) return "unconfigured";
+    const enabled = Object.values(row.features ?? {}).filter((item) => item?.enabled);
+    if (!enabled.length) return row.external_apps_blocked ? "policy-only" : "off";
+    if (!guardSettingsReadable("security", guild.id)) return "unknown";
+    return isGuardSecurityDryRunActive(findRow(state.guard.securitySettings)) ||
+      enabled.every((item) => item.action === "log") ? "monitor" : "on";
   }
   if (featureId === "risk") {
     const row = findRow(state.guard.riskSettings);
@@ -19779,6 +19998,12 @@ function guardNavFeatureStatus(featureId) {
 }
 
 function renderNavStatusBadge(status) {
+  const labels = {
+    "policy-only": "権限制御のみ", unconfigured: "未設定", monitor: "監視のみ", unknown: "処置未確認",
+  };
+  if (Object.hasOwn(labels, status)) {
+    return `<span class="nav-status-pill nav-status-pill--partial">${labels[status]}</span>`;
+  }
   if (status === "on") {
     return `<span class="nav-status-pill nav-status-pill--on" title="設定済み・ON">ON</span>`;
   }
@@ -19791,7 +20016,7 @@ function renderNavStatusBadge(status) {
 function workspaceMascotTip(product, pageId) {
   if (product === "guard") {
     const tips = {
-      security: "まずはプリセットを1回押すだけでOK！迷ったら「バランス推奨」が安心だよ。",
+      security: "プリセットの対象とお試し期間を確認しよう。お試し中は削除せず、警告ログだけを記録するよ。",
       verification: "ボタンを置くチャンネル・ログ・ロールの3つを選ぶだけで認証が完成するよ。",
       moderation: "気になる項目だけスイッチONにすると、詳しい設定が開くよ。",
       logging: "残したいログだけONにして送信先チャンネルを選ぼう！",
