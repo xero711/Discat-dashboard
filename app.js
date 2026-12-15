@@ -17248,8 +17248,8 @@ function renderHostVoicePanel() {
   const status = session?.status ?? (unavailable ? "未取得" : `${connections.length} VC`);
   const tone = session?.live ? "feature-status--on" : session ? "feature-status--warning" : "";
   const guide = session?.live
-    ? "VCのチャットにあなたの名前と停止ボタンを表示しています。参加者は誰でも試聴を停止できます。音声は保存しません。"
-    : "「試聴を開始」を押すと、BOTがVCのチャットにあなたの名前と停止ボタンを表示します。通知の5秒後から最長15分間、会話を聞けます。音声は保存しません。";
+    ? "音声は保存しません。"
+    : "「試聴を開始」を押すと、最大一時間会話を聞けます。音声は保存しません。";
   const rows = connections.map((vc) => {
     const channel = vc.channel_name || vc.channel_id;
     const guild = vc.guild_name || vc.guild_id;
