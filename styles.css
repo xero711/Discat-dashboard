@@ -3285,6 +3285,99 @@ button:disabled {
   color: var(--text-strong);
 }
 
+.host-voice__people {
+  --voice-speaking: #3ba55d;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.host-voice__person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border: 2px solid transparent;
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  background: var(--inset);
+  color: var(--text-strong);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.host-voice__person.is-speaking {
+  border-color: var(--voice-speaking);
+  background: color-mix(in srgb, var(--voice-speaking) 12%, var(--inset));
+}
+
+.host-voice__avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--panel-soft);
+  color: var(--muted);
+  font-weight: 700;
+  transition: box-shadow 120ms ease;
+}
+
+.host-voice__avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.host-voice__person.is-speaking .host-voice__avatar {
+  box-shadow: 0 0 0 2px var(--voice-speaking);
+}
+
+.host-voice__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-voice__mute {
+  display: inline-flex;
+  flex: none;
+  color: var(--danger);
+}
+
+.host-voice__mute[hidden] {
+  display: none;
+}
+
+.host-voice__mute .svg-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.host-voice__person--more {
+  justify-content: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .host-voice__person,
+  .host-voice__avatar {
+    transition: none;
+  }
+}
+
 .admin-guilds {
   gap: 12px;
 }

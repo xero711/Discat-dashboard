@@ -17281,10 +17281,134 @@ function renderHostVoicePanel() {
       ${rows ? `
         <p>${guide}</p>
         ${rows}
+        ${renderHostVoicePeople(session)}
         <p>${session?.live ? "試聴は最長15分です。" : "閲覧・接続権限のある通常のVCが対象です。参加者は誰でも停止できます。"}参加者が入退室するか、あなたが「BOT詳細」を離れると自動で停止します。</p>
       ` : unavailable ? "<p>VCの接続状況を取得できませんでした。</p>" : "<p>現在、Discat One が接続中のVCはありません。</p>"}
     </section>
   `;
+}
+
+// Participant tiles: the bot lists them when playback goes live, then reports who is
+// audible with each audio frame and mute changes. Older bots send neither: no tiles.
+const HOST_VOICE_USER_ID = /^[1-9]\d{0,19}$/;
+const HOST_VOICE_SPEAKING_HOLD_SECONDS = 0.3;
+
+function hostVoiceIdSet(value) {
+  return new Set(Array.isArray(value) ? value.filter((id) => typeof id === "string" && HOST_VOICE_USER_ID.test(id)) : []);
+}
+
+function hostVoiceAvatarUrl(value) {
+  if (typeof value !== "string" || value.length > 512) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname === "cdn.discordapp.com" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function setHostVoiceParticipants(session, payload) {
+  const people = [];
+  for (const item of Array.isArray(payload?.participants) ? payload.participants.slice(0, 48) : []) {
+    const id = item?.id;
+    if (typeof id !== "string" || !HOST_VOICE_USER_ID.test(id) || people.some((person) => person.id === id)) continue;
+    const name = typeof item.name === "string" ? item.name.trim().slice(0, 64) : "";
+    people.push({ id, name: name || "メンバー", avatar: hostVoiceAvatarUrl(item.avatar) });
+  }
+  const count = Number(payload?.participant_count);
+  session.people = people;
+  session.peopleCount = Number.isInteger(count) && count > people.length && count < 10000 ? count : people.length;
+  setHostVoiceFlags(session, payload);
+}
+
+function setHostVoiceFlags(session, payload) {
+  if (!Array.isArray(payload?.muted) && !Array.isArray(payload?.deafened)) return false;
+  session.muted = hostVoiceIdSet(payload.muted);
+  session.deafened = hostVoiceIdSet(payload.deafened);
+  return true;
+}
+
+function hostVoiceMuteLabel(session, id) {
+  if (session.deafened.has(id)) return "スピーカーミュート中";
+  return session.muted.has(id) ? "マイクミュート中" : "";
+}
+
+function renderHostVoiceMute(session, id) {
+  const label = hostVoiceMuteLabel(session, id);
+  return label ? icon(session.deafened.has(id) ? "headphonesOff" : "micOff") : "";
+}
+
+function renderHostVoicePeople(session) {
+  if (!session?.live || !session.people?.length) return "";
+  const more = session.peopleCount - session.people.length;
+  const tiles = session.people.map((person) => {
+    const mute = hostVoiceMuteLabel(session, person.id);
+    const initial = Array.from(person.name)[0] ?? "?";
+    return `
+      <li class="host-voice__person${session.speakingNow.has(person.id) ? " is-speaking" : ""}" data-voice-speaker="${escapeAttribute(person.id)}">
+        <span class="host-voice__avatar" aria-hidden="true">
+          <span>${escapeHtml(initial)}</span>
+          ${person.avatar ? `<img src="${escapeAttribute(person.avatar)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />` : ""}
+        </span>
+        <span class="host-voice__name">${escapeHtml(person.name)}</span>
+        <span class="host-voice__mute" data-voice-mute ${mute ? `role="img" aria-label="${mute}" title="${mute}"` : "hidden"}>${renderHostVoiceMute(session, person.id)}</span>
+      </li>
+    `;
+  }).join("");
+  return `
+    <ul class="host-voice__people" aria-label="VCの参加者（話している人は緑の枠で表示）">
+      ${tiles}
+      ${more > 0 ? `<li class="host-voice__person host-voice__person--more">ほか${escapeHtml(more)}人</li>` : ""}
+    </ul>
+  `;
+}
+
+// Update tiles in place: replacing the panel 25 times a second would also replace
+// the stop button under the pointer.
+function syncHostVoiceTiles(session, { flags = false } = {}) {
+  for (const tile of root.querySelectorAll("[data-host-voice-panel] [data-voice-speaker]")) {
+    const id = tile.dataset.voiceSpeaker;
+    tile.classList.toggle("is-speaking", session.speakingNow.has(id));
+    const badge = flags ? tile.querySelector("[data-voice-mute]") : null;
+    if (!badge) continue;
+    const label = hostVoiceMuteLabel(session, id);
+    badge.hidden = !label;
+    badge.innerHTML = renderHostVoiceMute(session, id);
+    for (const name of ["title", "aria-label"]) {
+      if (label) badge.setAttribute(name, label);
+      else badge.removeAttribute(name);
+    }
+    if (label) badge.setAttribute("role", "img");
+    else badge.removeAttribute("role");
+  }
+}
+
+// Light a tile while that person's audio is actually playing, not when it arrives.
+function markHostVoiceSpeaking(session, ids, slot) {
+  if (!Array.isArray(ids) || !session.people.length) return;
+  for (const id of ids) {
+    if (typeof id !== "string" || !session.people.some((person) => person.id === id)) continue;
+    const span = session.speakers.get(id);
+    const from = span && span.until >= slot.start ? span.from : slot.start;
+    session.speakers.set(id, { from, until: slot.end + HOST_VOICE_SPEAKING_HOLD_SECONDS });
+  }
+  if (session.speakers.size) tickHostVoiceSpeaking(session);
+}
+
+function tickHostVoiceSpeaking(session) {
+  window.clearTimeout(session.speakTimer);
+  session.speakTimer = null;
+  if (hostVoiceSession !== session) return;
+  const now = session.audio.currentTime;
+  const speaking = new Set();
+  for (const [id, span] of session.speakers) {
+    if (span.until <= now) session.speakers.delete(id);
+    else if (span.from <= now + 0.02) speaking.add(id);
+  }
+  const changed = speaking.size !== session.speakingNow.size || [...speaking].some((id) => !session.speakingNow.has(id));
+  session.speakingNow = speaking;
+  if (changed) syncHostVoiceTiles(session);
+  if (session.speakers.size) session.speakTimer = window.setTimeout(() => tickHostVoiceSpeaking(session), 50);
 }
 
 function refreshHostVoicePanel() {
@@ -17298,6 +17422,7 @@ function stopHostVoice(message = "") {
   state.hostVoiceNotice = message;
   if (!session) return;
   window.clearTimeout(session.timer);
+  window.clearTimeout(session.speakTimer);
   session.controller.abort();
   session.audio?.close().catch(() => {});
   if (message) refreshHostVoicePanel();
@@ -17311,7 +17436,7 @@ function queueHostVoiceAudio(session, pcm) {
   if (audio.state !== "running") throw new ApiError(0, "ブラウザが音声の再生を中断しました。");
   // Bound latency when a proxy or a suspended tab delivers several frames at once.
   const now = audio.currentTime;
-  if (session.nextTime > now + 0.4) return;
+  if (session.nextTime > now + 0.4) return { start: now, end: now + 0.04 };
   const bytes = atob(pcm);
   if (bytes.length % 2) throw new ApiError(502, "VCの音声データが不正です。");
   const buffer = audio.createBuffer(1, bytes.length / 2, 48000);
@@ -17326,6 +17451,7 @@ function queueHostVoiceAudio(session, pcm) {
   const start = session.nextTime > now ? session.nextTime : now + 0.1;
   source.start(start);
   session.nextTime = start + buffer.duration;
+  return { start, end: session.nextTime };
 }
 
 async function requestHostVoice(guildId, channelId) {
@@ -17334,7 +17460,10 @@ async function requestHostVoice(guildId, channelId) {
   if (!vc || vc.is_stage || !(vc.member_count > 0)) return;
   const token = getAuthToken();
   if (!token) return;
-  const session = { vc, controller: new AbortController(), status: "接続中", live: false, nextTime: 0 };
+  const session = {
+    vc, controller: new AbortController(), status: "接続中", live: false, nextTime: 0,
+    people: [], peopleCount: 0, muted: new Set(), deafened: new Set(), speakers: new Map(), speakingNow: new Set(),
+  };
   hostVoiceSession = session;
   state.hostVoiceNotice = "";
   const armTimeout = () => {
@@ -17396,12 +17525,17 @@ async function requestHostVoice(guildId, channelId) {
         armTimeout();
         const { type, payload } = event;
         if (type === "audio") {
-          queueHostVoiceAudio(session, payload.pcm);
+          const slot = queueHostVoiceAudio(session, payload.pcm);
+          if (setHostVoiceFlags(session, payload)) syncHostVoiceTiles(session, { flags: true });
+          markHostVoiceSpeaking(session, payload.speaking, slot);
+        } else if (type === "ping") {
+          if (session.live && setHostVoiceFlags(session, payload)) syncHostVoiceTiles(session, { flags: true });
         } else if (type === "end" || type === "error") {
           stopHostVoice(payload.detail || (type === "end" ? "再生を終了しました。" : "VCの音声を再生できません。"));
           return;
         } else if (type === "starting" || type === "live") {
           session.live = type === "live";
+          if (session.live) setHostVoiceParticipants(session, payload);
           const status = session.live ? "試聴中" : `開始まであと${payload.seconds}秒`;
           if (session.status !== status) {
             session.status = status;
@@ -19845,6 +19979,8 @@ function icon(name, label = "") {
     upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/>',
     volume: '<path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19 6a9 9 0 0 1 0 12"/>',
+    micOff: '<path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/>',
+    headphonesOff: '<path d="M21 14h-1.343"/><path d="M9.128 3.47A9 9 0 0 1 21 12v3.343"/><path d="m2 2 20 20"/><path d="M20.414 20.414A2 2 0 0 1 19 21h-1a2 2 0 0 1-2-2v-3"/><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 2.636-6.364"/>',
   };
   return `
     <svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${label ? `aria-label="${escapeAttribute(label)}"` : 'aria-hidden="true"'}>
