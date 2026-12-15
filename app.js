@@ -17282,7 +17282,7 @@ function renderHostVoicePanel() {
         <p>${guide}</p>
         ${rows}
         ${renderHostVoicePeople(session)}
-        <p>${session?.live ? "試聴は最長15分です。" : "閲覧・接続権限のある通常のVCが対象です。参加者は誰でも停止できます。"}参加者が入退室するか、あなたが「BOT詳細」を離れると自動で停止します。</p>
+        <p>${session?.live ? "試聴は最長60分です。" : "閲覧・接続権限のある通常のVCが対象です。参加者は誰でも停止できます。"}参加者が入退室するか、あなたが「BOT詳細」を離れると自動で停止します。</p>
       ` : unavailable ? "<p>VCの接続状況を取得できませんでした。</p>" : "<p>現在、Discat One が接続中のVCはありません。</p>"}
     </section>
   `;
