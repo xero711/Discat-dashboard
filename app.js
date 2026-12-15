@@ -413,8 +413,8 @@ const SETTINGS_PAGES = [
     id: "admin",
     label: "管理者用",
     eyebrow: "BOT管理",
-    description: "稼働状況とPC操作",
-    help: "BOT、API、ストレージ、ログ、再起動などホスト側の状態確認と操作を行います。",
+    description: "稼働状況・VC音声・PC操作",
+    help: "BOTやAPIの稼働状況、操作ログを確認できます。BOTが接続中のVCの音声も試聴できます。",
     icon: "activity",
     view: "host",
   },
@@ -953,6 +953,7 @@ const state = {
   hostLogs: [],
   hostError: null,
   hostMessage: null,
+  hostVoiceNotice: "",
   hostLoading: false,
   hostInFlight: false,
   hostActionRunning: null,
@@ -1215,6 +1216,7 @@ let playlistImportRecoveryTimerId = null;
 const root = document.getElementById("root");
 const turnstileCompactMediaQuery = window.matchMedia("(max-width: 380px)");
 let hostRefreshTimerId = null;
+let hostVoiceSession = null;
 let serviceStatusRefreshTimerId = null;
 let guardStatusRefreshTimerId = null;
 let guildOptionsRefreshTimerId = null;
@@ -1295,6 +1297,9 @@ window.addEventListener("focus", maybeRecheckGuildListAfterInvite);
 window.addEventListener("online", handleBrowserOnline);
 window.addEventListener("offline", handleBrowserOffline);
 window.addEventListener("beforeunload", handleBeforeUnload);
+window.addEventListener("pagehide", () => {
+  if (hostVoiceSession) stopHostVoice("ページを離れたため、VCの音声を停止しました。");
+});
 document.addEventListener("keydown", handleKeydown);
 document.addEventListener("pointerdown", handleDocumentPointerDown, true);
 turnstileCompactMediaQuery.addEventListener("change", handleTurnstileViewportChange);
@@ -1929,6 +1934,7 @@ function handleBrowserOnline() {
 
 function handleBrowserOffline() {
   state.browserOnline = false;
+  if (hostVoiceSession) stopHostVoice("ネットワークが切断されたため、VCの音声を停止しました。");
   cancelGuardReconnect();
   render();
 }
@@ -2295,7 +2301,7 @@ async function requestPlaylistImportStream(url, onEvent) {
     let buffer = "";
     let result = null;
     const consumeEvent = (frame) => {
-      const event = parsePlaylistImportStreamEvent(frame);
+      const event = parseDashboardStreamEvent(frame, "取込の進捗データを読み取れませんでした。");
       if (!event) {
         return;
       }
@@ -2412,7 +2418,7 @@ async function recoverPlaylistImportStatus(importId) {
   return latest;
 }
 
-function parsePlaylistImportStreamEvent(frame) {
+function parseDashboardStreamEvent(frame, invalidMessage) {
   let type = "message";
   const dataLines = [];
   for (const line of String(frame ?? "").split(/\r?\n/)) {
@@ -2429,7 +2435,7 @@ function parsePlaylistImportStreamEvent(frame) {
   try {
     return { type, payload: JSON.parse(rawPayload) };
   } catch {
-    throw new ApiError(502, "取込の進捗データを読み取れませんでした。", undefined, "INVALID_RESPONSE");
+    throw new ApiError(502, invalidMessage, undefined, "INVALID_RESPONSE");
   }
 }
 
@@ -6175,6 +6181,7 @@ function resetGuardAuthenticatedState() {
 }
 
 function resetSessionState() {
+  stopHostVoice();
   playlistImportAbortController?.abort();
   playlistImportAbortController = null;
   state.requestIds.account += 1;
@@ -6366,6 +6373,7 @@ function defaultServerPageId() {
 }
 
 function render(options = {}) {
+  if (hostVoiceSession && !hostVoicePanelActive()) stopHostVoice();
   if (!options.force) {
     if (shouldDeferRenderForActiveControl()) {
       renderDeferredForActiveControl = true;
@@ -17148,6 +17156,7 @@ function renderHostAdminTabPanel(activeTab, status, bot) {
 function renderHostBotDetailsTab(status, bot) {
   return `
     ${renderHostOverview(status, bot)}
+    ${renderHostVoicePanel()}
     <div class="host-metrics">
       ${renderMetricTile("BOT起動時間", formatDuration(bot?.uptime_seconds), formatDateTime(bot?.started_at), Boolean(bot?.online))}
       ${renderMetricTile("Discord Ping", bot?.latency_ms == null ? "測定中" : `${bot.latency_ms}ms`, `${bot?.guild_count ?? 0}サーバー / ${bot?.voice_connection_count ?? 0}VC`, Boolean(bot?.online))}
@@ -17217,6 +17226,196 @@ function renderHostBotDetailsTab(status, bot) {
       </section>
     </div>
   `;
+}
+
+function hostVoicePanelActive() {
+  return state.activeProduct === "one" && canViewHostAdmin() && activeSettingsView() === "host" &&
+    normalizedHostAdminTab() === "bot" && Boolean(state.hostStatus && getAuthToken()) && !serviceStatusOnlyActive();
+}
+
+function hostVoiceConnections() {
+  const bot = state.hostStatus?.bot_status;
+  if (!bot?.online || bot.stale || !Array.isArray(bot.voice_connections)) return [];
+  const isId = (value) => typeof value === "string" && /^[1-9]\d{0,19}$/.test(value);
+  return bot.voice_connections.filter((vc) => isId(vc?.guild_id) && isId(vc.channel_id));
+}
+
+function renderHostVoicePanel() {
+  const session = hostVoiceSession;
+  const connections = session ? [session.vc] : hostVoiceConnections();
+  const bot = state.hostStatus?.bot_status;
+  const unavailable = !bot?.online || bot.stale || !Array.isArray(bot.voice_connections);
+  const status = session?.status ?? (unavailable ? "未取得" : `${connections.length} VC`);
+  const tone = session?.live ? "feature-status--on" : session ? "feature-status--warning" : "";
+  const guide = session?.live
+    ? "VCのチャットにあなたの名前と停止ボタンを表示しています。参加者は誰でも試聴を停止できます。音声は保存しません。"
+    : "「試聴を開始」を押すと、BOTがVCのチャットにあなたの名前と停止ボタンを表示します。通知の5秒後から最長15分間、会話を聞けます。音声は保存しません。";
+  const rows = connections.map((vc) => {
+    const channel = vc.channel_name || vc.channel_id;
+    const guild = vc.guild_name || vc.guild_id;
+    const disabledReason = vc.is_stage ? "ステージは対象外" : vc.member_count > 0 ? "" : "参加者なし";
+    const label = session ? (session.live ? "試聴を停止" : "取り消す") : disabledReason || "試聴を開始";
+    return `
+      <div class="host-voice__row">
+        <div>
+          <strong>${escapeHtml(channel)}</strong>
+          <small>${escapeHtml(guild)} · 参加者 ${escapeHtml(vc.member_count)}人</small>
+        </div>
+        <button type="button" class="icon-button ${session ? "icon-button--ghost upgrade-danger-btn" : "icon-button--primary"}"
+          aria-label="${escapeAttribute(`${label}（${guild}・${channel}）`)}"
+          data-action="${session ? "stop-host-voice" : "request-host-voice"}"
+          data-voice-guild="${escapeAttribute(vc.guild_id)}" data-voice-channel="${escapeAttribute(vc.channel_id)}"
+          ${!session && disabledReason ? "disabled" : ""}>
+          ${icon(session ? "close" : "play")}<span>${label}</span>
+        </button>
+      </div>
+    `;
+  }).join("");
+  return `
+    <section class="host-card host-voice" aria-label="VC音声のライブ再生" data-host-voice-panel>
+      <div class="host-card__header">
+        ${icon("volume")}<h3>VC音声のライブ再生</h3>
+        <span class="feature-status ${tone}" role="status">${escapeHtml(status)}</span>
+      </div>
+      ${state.hostVoiceNotice ? `<p role="status" class="host-voice__notice">${escapeHtml(state.hostVoiceNotice)}</p>` : ""}
+      ${rows ? `
+        <p>${guide}</p>
+        ${rows}
+        <p>${session?.live ? "試聴は最長15分です。" : "閲覧・接続権限のある通常のVCが対象です。参加者は誰でも停止できます。"}参加者が入退室するか、あなたが「BOT詳細」を離れると自動で停止します。</p>
+      ` : unavailable ? "<p>VCの接続状況を取得できませんでした。</p>" : "<p>現在、Discat One が接続中のVCはありません。</p>"}
+    </section>
+  `;
+}
+
+function refreshHostVoicePanel() {
+  const panel = root.querySelector("[data-host-voice-panel]");
+  if (panel) panel.outerHTML = renderHostVoicePanel();
+}
+
+function stopHostVoice(message = "") {
+  const session = hostVoiceSession;
+  hostVoiceSession = null;
+  state.hostVoiceNotice = message;
+  if (!session) return;
+  window.clearTimeout(session.timer);
+  session.controller.abort();
+  session.audio?.close().catch(() => {});
+  if (message) refreshHostVoicePanel();
+}
+
+function queueHostVoiceAudio(session, pcm) {
+  if (!session.live || typeof pcm !== "string" || !pcm || pcm.length > 65536) {
+    throw new ApiError(502, "VCの音声データが不正です。");
+  }
+  const audio = session.audio;
+  if (audio.state !== "running") throw new ApiError(0, "ブラウザが音声の再生を中断しました。");
+  // Bound latency when a proxy or a suspended tab delivers several frames at once.
+  const now = audio.currentTime;
+  if (session.nextTime > now + 0.4) return;
+  const bytes = atob(pcm);
+  if (bytes.length % 2) throw new ApiError(502, "VCの音声データが不正です。");
+  const buffer = audio.createBuffer(1, bytes.length / 2, 48000);
+  const samples = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) {
+    const sample = bytes.charCodeAt(2 * i) | (bytes.charCodeAt(2 * i + 1) << 8);
+    samples[i] = (sample >= 32768 ? sample - 65536 : sample) / 32768;
+  }
+  const source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.connect(audio.destination);
+  const start = session.nextTime > now ? session.nextTime : now + 0.1;
+  source.start(start);
+  session.nextTime = start + buffer.duration;
+}
+
+async function requestHostVoice(guildId, channelId) {
+  if (hostVoiceSession || !hostVoicePanelActive() || !isAllowedOneApiBase(API_BASE_URL)) return;
+  const vc = hostVoiceConnections().find((item) => item.guild_id === guildId && item.channel_id === channelId);
+  if (!vc || vc.is_stage || !(vc.member_count > 0)) return;
+  const token = getAuthToken();
+  if (!token) return;
+  const session = { vc, controller: new AbortController(), status: "接続中", live: false, nextTime: 0 };
+  hostVoiceSession = session;
+  state.hostVoiceNotice = "";
+  const armTimeout = () => {
+    window.clearTimeout(session.timer);
+    session.timer = window.setTimeout(() => {
+      if (hostVoiceSession === session) stopHostVoice("VCの音声接続がタイムアウトしました。");
+    }, 30000);
+  };
+  armTimeout();
+  try {
+    // Unlock audio on the button click, before the Discord notice and countdown.
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) throw new ApiError(0, "このブラウザではVCの音声を再生できません。");
+    session.audio = new AudioContext();
+    const ready = session.audio.resume();
+    refreshHostVoicePanel();
+    await ready;
+    if (hostVoiceSession !== session) return;
+    if (token !== getAuthToken() || !hostVoicePanelActive()) {
+      stopHostVoice("ログイン状態が変わったため、接続を中止しました。");
+      return;
+    }
+    const response = await fetch(`${API_BASE_URL}/host/guilds/${guildId}/voice/${channelId}/stream`, {
+      method: "POST",
+      headers: { Accept: "text/event-stream", Authorization: `Bearer ${token}` },
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      signal: session.controller.signal,
+    });
+    if (hostVoiceSession !== session) return;
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      if (hostVoiceSession !== session) return;
+      if (response.status === 401 && token === getAuthToken()) {
+        clearAuthToken();
+        resetSessionState();
+        return;
+      }
+      throw new ApiError(response.status, apiErrorMessage(response.status, payload));
+    }
+    if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      throw new ApiError(502, "VCの音声配信に接続できませんでした。");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    while (hostVoiceSession === session) {
+      const { value, done } = await reader.read();
+      if (hostVoiceSession !== session) return;
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      const frames = pending.split(/\r?\n\r?\n/);
+      pending = frames.pop();
+      if (pending.length > 131072) throw new ApiError(502, "VCの音声データが大きすぎます。");
+      for (const frame of frames) {
+        const event = parseDashboardStreamEvent(frame, "VCの配信データを読み取れませんでした。");
+        if (!event) continue;
+        armTimeout();
+        const { type, payload } = event;
+        if (type === "audio") {
+          queueHostVoiceAudio(session, payload.pcm);
+        } else if (type === "end" || type === "error") {
+          stopHostVoice(payload.detail || (type === "end" ? "再生を終了しました。" : "VCの音声を再生できません。"));
+          return;
+        } else if (type === "starting" || type === "live") {
+          session.live = type === "live";
+          const status = session.live ? "試聴中" : `開始まであと${payload.seconds}秒`;
+          if (session.status !== status) {
+            session.status = status;
+            refreshHostVoicePanel();
+          }
+        }
+      }
+    }
+    stopHostVoice("VCの音声接続が切れました。");
+  } catch (error) {
+    if (hostVoiceSession === session) {
+      stopHostVoice(error instanceof ApiError ? error.userMessage : "VCの音声再生中にエラーが発生しました。");
+    }
+  }
 }
 
 function renderHostDatabasePanel(status) {
@@ -18554,6 +18753,10 @@ function handleClick(event) {
       void retryGuardConnection({ manual: true });
     } else if (action === "refresh-host") {
       void loadHostAdminData();
+    } else if (action === "request-host-voice") {
+      void requestHostVoice(actionEl.dataset.voiceGuild, actionEl.dataset.voiceChannel);
+    } else if (action === "stop-host-voice") {
+      stopHostVoice(hostVoiceSession?.live ? "試聴を停止しました。" : "試聴の開始を取り消しました。");
     } else if (action === "refresh-guard-admin") {
       void retryGuardConnection({ manual: true });
     } else if (action === "reload-guild-data") {
