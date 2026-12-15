@@ -51,7 +51,7 @@ const STATUS_LABELS = {
   interaction: ["操作", "muted"],
 };
 
-const FEATURE_LABELS = { tts: "読み上げ", music: "音楽", lofi: "Lo-fi BGM" };
+const FEATURE_LABELS = { tts: "読み上げ", music: "音楽", lofi: "Lo-fi BGM", recording: "録音" };
 const COMMAND_KINDS = ["slash", "user", "message"];
 
 // custom_id prefix -> feature name, for buttons / selects / forms

@@ -1085,6 +1085,63 @@ button:disabled {
   align-content: start;
 }
 
+.temporary-vc-toggle {
+  grid-column: 1 / -1;
+}
+
+.recordings-panel {
+  gap: 12px;
+}
+
+.recordings-panel__help {
+  margin: 0;
+  color: var(--muted);
+}
+
+.recording-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recording-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.recording-row__main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.recording-row__main strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.recording-row__main small,
+.recording-row__actions small {
+  color: var(--muted);
+}
+
+.recording-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .bump-rank-summary__list {
   display: grid;
   gap: 8px;

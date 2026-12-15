@@ -188,7 +188,10 @@ const USER_PAGE = {
 const USER_PANEL_TABS = [
   { id: "playlist", label: "プレイリスト", icon: "music" },
   { id: "activity", label: "アクティビティ", icon: "activity" },
+  { id: "recordings", label: "録音", icon: "radio" },
 ];
+// The API's recording download links expire after 10 minutes; refresh them earlier.
+const RECORDING_LINK_MAX_AGE_MS = 8 * 60 * 1000;
 const GUARD_ADMIN_TABS = [
   { id: "bot", label: "BOT詳細", icon: "activity" },
   { id: "registry", label: "荒らし登録管理", icon: "alert" },
@@ -992,6 +995,11 @@ const state = {
   userActivity: null,
   userActivityLoading: false,
   userActivityError: null,
+  recordings: null,
+  recordingsLoading: false,
+  recordingsError: null,
+  recordingsReceivedAt: 0,
+  recordingDeletingId: null,
   activeActivityPeriod: "daily",
   guildRankings: null,
   guildRankingsLoading: false,
@@ -1199,6 +1207,7 @@ const state = {
     playlist: 0,
     playlistImport: 0,
     activity: 0,
+    recordings: 0,
     rankings: 0,
     guard: 0,
     guardSession: 0,
@@ -1676,6 +1685,9 @@ async function loadOneDashboardData() {
         void loadPlaylist({ silent: true });
       }
       void loadUserActivity({ silent: true });
+      if (state.activeUserPanelTab === "recordings") {
+        void loadRecordings({ silent: true });
+      }
     }
     render();
     return;
@@ -2491,6 +2503,9 @@ const api = {
   publicStatus: () => request("/host/public-status", {}, { timeoutMs: SERVICE_STATUS_TIMEOUT_MS }),
   me: () => request("/me"),
   userActivity: () => request("/me/activity"),
+  recordings: () => request("/recordings"),
+  deleteRecording: (recordingId) =>
+    request(`/recordings/${encodeURIComponent(recordingId)}`, { method: "DELETE" }),
   guilds: () => request("/guilds"),
   settings: (guildId) => request(`/guilds/${encodeURIComponent(guildId)}/settings`),
   featureSettings: (guildId) => request(`/guilds/${encodeURIComponent(guildId)}/feature-settings`),
@@ -3136,6 +3151,109 @@ async function loadPlaylist(options = {}) {
       state.playlistLoading = false;
       render({ background: Boolean(options.silent) });
     }
+  }
+}
+
+async function loadRecordings(options = {}) {
+  if (!state.user) {
+    return;
+  }
+  const requestId = state.requestIds.recordings + 1;
+  state.requestIds.recordings = requestId;
+  state.recordingsLoading = !options.silent;
+  state.recordingsError = null;
+  if (!options.silent) {
+    render();
+  }
+
+  try {
+    const items = await api.recordings();
+    if (requestId !== state.requestIds.recordings) {
+      return;
+    }
+    state.recordings = normalizeRecordings(items);
+    state.recordingsReceivedAt = Date.now();
+  } catch (error) {
+    if (requestId !== state.requestIds.recordings) {
+      return;
+    }
+    state.recordingsError = error instanceof Error ? error.message : "録音一覧を取得できませんでした。";
+  } finally {
+    if (requestId === state.requestIds.recordings) {
+      state.recordingsLoading = false;
+      render({ background: Boolean(options.silent) });
+    }
+  }
+}
+
+function normalizeRecordings(items) {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+  return items
+    .filter((item) => isObject(item) && /^[0-9a-f]{32}$/.test(String(item.id ?? "")))
+    .map((item) => ({
+      id: String(item.id),
+      guild_name: String(item.guild_name ?? ""),
+      channel_name: String(item.channel_name ?? ""),
+      status: ["recording", "ready", "interrupted"].includes(item.status) ? item.status : "ready",
+      started_at: item.started_at ?? null,
+      ended_at: item.ended_at ?? null,
+      expires_at: item.expires_at ?? null,
+      duration_seconds: Number.isFinite(Number(item.duration_seconds)) && item.duration_seconds !== null
+        ? Number(item.duration_seconds)
+        : null,
+      size_bytes: Number.isFinite(Number(item.size_bytes)) && item.size_bytes !== null ? Number(item.size_bytes) : null,
+      end_reason: String(item.end_reason ?? ""),
+      filename: String(item.filename ?? "recording.mp3"),
+      download_url: typeof item.download_url === "string" && item.download_url.startsWith("/recordings/")
+        ? `${API_BASE_URL}${item.download_url}`
+        : null,
+    }));
+}
+
+function recordingLinksStale() {
+  return !state.recordingsReceivedAt || Date.now() - state.recordingsReceivedAt > RECORDING_LINK_MAX_AGE_MS;
+}
+
+async function downloadRecording(recordingId) {
+  if (recordingLinksStale()) {
+    await loadRecordings({ silent: true });
+  }
+  const recording = (state.recordings ?? []).find((item) => item.id === recordingId);
+  if (!recording?.download_url) {
+    state.recordingsError = "録音が見つからないか、保存期間が過ぎました。";
+    render();
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = recording.download_url;
+  link.rel = "noopener";
+  link.download = recording.filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+async function deleteRecording(recordingId) {
+  const recording = (state.recordings ?? []).find((item) => item.id === recordingId);
+  if (!recording || state.recordingDeletingId) {
+    return;
+  }
+  const label = `${recording.channel_name || "VC"}（${formatDateTime(recording.started_at)}）`;
+  if (!window.confirm(`${label} の録音を削除します。元に戻せません。よろしいですか？`)) {
+    return;
+  }
+  state.recordingDeletingId = recordingId;
+  render();
+  try {
+    await api.deleteRecording(recordingId);
+    state.recordings = (state.recordings ?? []).filter((item) => item.id !== recordingId);
+  } catch (error) {
+    state.recordingsError = error instanceof Error ? error.message : "録音を削除できませんでした。";
+  } finally {
+    state.recordingDeletingId = null;
+    render();
   }
 }
 
@@ -4553,6 +4671,7 @@ function normalizeTemporaryVoiceSettings(settings) {
     default_name_template: String(settings?.default_name_template ?? "{user}のVC").trim() || "{user}のVC",
     user_limit: clampInteger(settings?.user_limit ?? 0, 0, 99),
     bitrate: Number.isFinite(bitrate) && bitrate > 0 ? clampInteger(bitrate, 8000, 384000) : null,
+    auto_tts: settings?.auto_tts === true,
   };
 }
 
@@ -4760,7 +4879,8 @@ function comparableTemporaryVoiceSettings(settings) {
       || normalized.category_id
       || normalized.default_name_template !== "{user}のVC"
       || normalized.user_limit
-      || normalized.bitrate,
+      || normalized.bitrate
+      || normalized.auto_tts,
   );
   if (!hasAnyValue) {
     return null;
@@ -4771,6 +4891,7 @@ function comparableTemporaryVoiceSettings(settings) {
     default_name_template: normalized.default_name_template,
     user_limit: normalized.user_limit,
     bitrate: normalized.bitrate,
+    auto_tts: normalized.auto_tts,
   };
 }
 
@@ -5690,7 +5811,8 @@ function buildTemporaryVoicePatch(settings) {
       || normalized.category_id
       || normalized.default_name_template !== "{user}のVC"
       || normalized.user_limit
-      || normalized.bitrate,
+      || normalized.bitrate
+      || normalized.auto_tts,
   );
   if (!hasAnyValue) {
     return null;
@@ -5701,6 +5823,7 @@ function buildTemporaryVoicePatch(settings) {
     default_name_template: normalized.default_name_template || "{user}のVC",
     user_limit: normalized.user_limit,
     bitrate: normalized.bitrate,
+    auto_tts: normalized.auto_tts,
   };
 }
 
@@ -6259,6 +6382,11 @@ function resetSessionState() {
   state.guildRankingsError = null;
   state.activeRankingPeriod = "daily";
   state.activeUserPanelTab = "playlist";
+  state.recordings = null;
+  state.recordingsLoading = false;
+  state.recordingsError = null;
+  state.recordingsReceivedAt = 0;
+  state.recordingDeletingId = null;
   state.support = createDefaultSupportState();
   oneGuildSessionEpoch += 1;
   oneGuildDataCache.clear();
@@ -14933,7 +15061,11 @@ function renderUserPage() {
       </div>
       ${renderUserPanelTabs(activePanelTab, playlist)}
       <div class="user-page__tab-panel" role="tabpanel" id="user-panel-${escapeAttribute(activePanelTab)}" aria-labelledby="user-panel-tab-${escapeAttribute(activePanelTab)}">
-        ${activePanelTab === "activity" ? renderUserActivityPanel() : renderPlaylistPanel(playlist)}
+        ${activePanelTab === "activity"
+          ? renderUserActivityPanel()
+          : activePanelTab === "recordings"
+            ? renderRecordingsPanel()
+            : renderPlaylistPanel(playlist)}
       </div>
     </section>
   `;
@@ -14953,7 +15085,11 @@ function renderUserPanelTabs(activePanelTab, playlist) {
     <div class="user-panel-tabs" role="tablist" aria-label="マイページの表示切り替え">
       ${USER_PANEL_TABS.map((tab) => {
         const selected = activePanelTab === tab.id;
-        const meta = tab.id === "playlist" ? `${tracks.length}曲` : activitySummary;
+        const meta = tab.id === "playlist"
+          ? `${tracks.length}曲`
+          : tab.id === "recordings"
+            ? `${(state.recordings ?? []).length}件`
+            : activitySummary;
         return `
           <button
             id="user-panel-tab-${escapeAttribute(tab.id)}"
@@ -15181,6 +15317,69 @@ function renderUserActivityPanel() {
         ${renderActivityMetricCard("送信メッセージ数", formatCompactNumber(totals.message_count), "message_count", points, "activity-line--messages")}
         ${renderActivityMetricCard("送信文字数", formatCompactNumber(totals.character_count), "character_count", points, "activity-line--characters")}
       </div>
+    </section>
+  `;
+}
+
+function renderRecordingsPanel() {
+  const items = state.recordings ?? [];
+  const loading = state.recordingsLoading && !state.recordings;
+  const rows = items.map((item) => {
+    const recording = item.status === "recording";
+    const status = recording
+      ? `<span class="feature-status feature-status--on">録音中</span>`
+      : item.status === "interrupted"
+        ? `<span class="feature-status">中断</span>`
+        : "";
+    const facts = [
+      `開始 ${formatDateTime(item.started_at)}`,
+      recording ? null : `長さ ${formatDuration(item.duration_seconds)}`,
+      item.size_bytes != null ? formatBytes(item.size_bytes) : null,
+      item.expires_at ? `${formatDateTime(item.expires_at)} に削除` : null,
+    ].filter(Boolean);
+    const deleting = state.recordingDeletingId === item.id;
+    return `
+      <li class="recording-row">
+        <div class="recording-row__main">
+          <strong>${escapeHtml(item.channel_name || "VC")}${status}</strong>
+          <span>${escapeHtml(item.guild_name)}</span>
+          <small>${escapeHtml(facts.join(" ・ "))}</small>
+          ${item.end_reason ? `<small>終了理由: ${escapeHtml(item.end_reason)}</small>` : ""}
+        </div>
+        <div class="recording-row__actions">
+          ${recording
+            ? `<small>VC終了時に保存されます</small>`
+            : `
+              <button class="icon-button icon-button--primary" type="button" data-recording-download="${escapeAttribute(item.id)}" ${item.download_url ? "" : "disabled"}>
+                ${icon("download")}<span>ダウンロード</span>
+              </button>
+              <button class="icon-button icon-button--ghost" type="button" data-recording-delete="${escapeAttribute(item.id)}" title="削除" aria-label="削除" ${deleting ? "disabled" : ""}>
+                ${icon("trash")}<span>${deleting ? "削除中" : "削除"}</span>
+              </button>
+            `}
+        </div>
+      </li>
+    `;
+  }).join("");
+  return `
+    <section class="feature-card recordings-panel" aria-label="録音">
+      <div class="feature-card__header">
+        <div class="panel-heading">
+          ${icon("radio")}<h2>VC録音</h2>
+        </div>
+        <button class="icon-button icon-button--ghost" type="button" data-action="recordings-refresh" ${state.recordingsLoading ? "disabled" : ""}>
+          ${icon("refresh")}<span>${state.recordingsLoading ? "更新中" : "更新"}</span>
+        </button>
+      </div>
+      <p class="recordings-panel__help">
+        Discordで <code>/vc_record</code> を実行して録音したVCです。録音を開始した本人だけがダウンロードでき、録音終了から12時間で自動的に削除されます。
+      </p>
+      ${state.recordingsError ? `<p class="status-banner status-banner--error">${icon("alert")}<span>${escapeHtml(state.recordingsError)}</span></p>` : ""}
+      ${loading
+        ? "<p>読み込み中…</p>"
+        : rows
+          ? `<ul class="recording-list">${rows}</ul>`
+          : "<p>保存中の録音はありません。</p>"}
     </section>
   `;
 }
@@ -16384,6 +16583,10 @@ function renderTemporaryVoiceSettings(voiceChannels, categories) {
         <label class="field">
           <span>ビットレート（kbps）</span>
           <input type="number" min="8" max="384" step="1" value="${escapeAttribute(bitrateKbps)}" data-temporary-voice-field="bitrate_kbps" placeholder="自動" />
+        </label>
+        <label class="toggle-row temporary-vc-toggle">
+          <input type="checkbox" data-temporary-voice-field="auto_tts" ${settings.auto_tts ? "checked" : ""} />
+          <span><strong>作成したVCで読み上げを自動開始する</strong><small>一時VCができると、BOTが参加してそのVCのチャットを読み上げます。BOTが別のVCで使用中のときは開始しません。</small></span>
         </label>
         <div class="field feature-summary feature-summary--wide temporary-vc-summary">
           <span>現在の設定</span>
@@ -17914,6 +18117,7 @@ function renderTemporaryVoiceSummary(triggerChannel, category, settings) {
   if (settings.bitrate) {
     rows.push(["音質", `${Math.round(settings.bitrate / 1000)}kbps`]);
   }
+  rows.push(["読み上げ", settings.auto_tts ? "自動開始" : "しない"]);
   if (!triggerChannel && !category) {
     return "<strong>未設定</strong>";
   }
@@ -18529,6 +18733,9 @@ function loadActivePageData() {
   } else if (activeSettingsView() === "user") {
     void loadPlaylist({ silent: true });
     void loadUserActivity({ silent: true });
+    if (state.activeUserPanelTab === "recordings") {
+      void loadRecordings({ silent: true });
+    }
   } else if (
     state.selectedGuildId &&
     (guildDataForActiveViewMissing() || guildRankingsForActiveViewMissing())
@@ -18901,6 +19108,8 @@ function handleClick(event) {
       void loadPlaylist();
     } else if (action === "user-activity-refresh") {
       void loadUserActivity();
+    } else if (action === "recordings-refresh") {
+      void loadRecordings();
     } else if (action === "guild-ranking-refresh") {
       void loadGuildRankings();
     } else if (action === "audit-log-refresh") {
@@ -19070,6 +19279,18 @@ function handleClick(event) {
     return;
   }
 
+  const recordingDownloadEl = target.closest("[data-recording-download]");
+  if (recordingDownloadEl) {
+    void downloadRecording(recordingDownloadEl.dataset.recordingDownload);
+    return;
+  }
+
+  const recordingDeleteEl = target.closest("[data-recording-delete]");
+  if (recordingDeleteEl) {
+    void deleteRecording(recordingDeleteEl.dataset.recordingDelete);
+    return;
+  }
+
   const activityPeriodEl = target.closest("[data-activity-period]");
   if (activityPeriodEl) {
     state.activeActivityPeriod = ACTIVITY_PERIODS.some((period) => period.id === activityPeriodEl.dataset.activityPeriod)
@@ -19092,6 +19313,9 @@ function handleClick(event) {
       ? userPanelTabEl.dataset.userPanelTab
       : "playlist";
     render();
+    if (state.activeUserPanelTab === "recordings" && (!state.recordings || recordingLinksStale())) {
+      void loadRecordings({ silent: Boolean(state.recordings) });
+    }
     return;
   }
 
@@ -19585,6 +19809,8 @@ function updateTemporaryVoiceField(target, options = { renderAfter: true }) {
     };
   } else if (field === "default_name_template") {
     patch = { default_name_template: String(target.value ?? "").slice(0, 80) };
+  } else if (field === "auto_tts") {
+    patch = { auto_tts: Boolean(target.checked) };
   } else {
     patch = { [field]: target.value };
   }
@@ -19977,6 +20203,7 @@ function icon(name, label = "") {
     ticket: '<path d="M2 9a3 3 0 0 0 0 6v3a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3a3 3 0 0 0 0-6V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/>',
     trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
     upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/>',
     volume: '<path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19 6a9 9 0 0 1 0 12"/>',
     micOff: '<path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/>',
